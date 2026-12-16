@@ -114,6 +114,9 @@ impl HelpRef {
 /// What a list asks to learn which page its focused row opens.
 pub type HelpLookup = fn(ListItemKey) -> Option<HelpRef>;
 
+/// [`HelpLookup`] that may close over state.
+pub type DynHelpLookup = alloc::rc::Rc<dyn Fn(ListItemKey) -> Option<HelpRef>>;
+
 /// One wrapped line and where it sits.
 #[derive(Debug)]
 struct Line {

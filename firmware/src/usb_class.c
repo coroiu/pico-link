@@ -88,6 +88,7 @@ void pl_usb_class_status(pl_usb_class_status_t *out) {
     out->trial = st.trial;
     out->trial_attempts = st.trial_attempts;
     out->last_result = st.last_result;
+    out->last_trial = st.last_trial;
     out->trial_boot = s_trial_boot && !s_committed_this_boot;
 }
 

@@ -428,7 +428,23 @@ static void test_hires(void) {
 }
 #endif
 
+// Bead pico-link-f1rf.6: the revert names the failed class (RAM only); an ack or a
+// commit clears it; the stored record has no field for it.
+static void test_last_trial(void) {
+    pl_uc_state_t s = {.committed = PL_UC_CLASS_UAC2, .trial = PL_UC_CLASS_UAC1, .trial_attempts = PL_UC_MAX_ATTEMPTS};
+    pl_uc_boot_t b = pl_uc_boot_decide(PL_UC_REC_VALID, &s, true, PL_UC_CLASS_UAC2);
+    CHECK(b.next.last_result == PL_UC_RESULT_REVERTED && b.next.last_trial == PL_UC_CLASS_UAC1);
+    CHECK(pl_uc_ack_result(&b.next) && b.next.last_trial == 0 && b.next.last_result == PL_UC_RESULT_NONE);
+    // A normal boot (no revert) reports no failed trial.
+    pl_uc_state_t ok = {.committed = PL_UC_CLASS_UAC2};
+    b = pl_uc_boot_decide(PL_UC_REC_VALID, &ok, true, PL_UC_CLASS_UAC2);
+    CHECK(b.next.last_trial == 0);
+    pl_uc_state_t t = {.committed = PL_UC_CLASS_UAC2, .trial = PL_UC_CLASS_UAC1, .last_trial = 2};
+    CHECK(pl_uc_commit(&t) && t.last_trial == 0);
+}
+
 int main(void) {
+    test_last_trial();
     test_hires();
     test_unknown_class();
     test_info_reply_length();

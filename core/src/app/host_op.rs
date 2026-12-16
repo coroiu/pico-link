@@ -989,14 +989,14 @@ mod tests {
         let mut app = App::new(240, 240);
         app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: [1; 6], name: String::from("Buds"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id: 0, bonded: true }));
         let before = library(&app);
-        assert_eq!(before[before.len() - 3..], [1, 1, 4]);
+        assert_eq!(before[before.len() - 4..], [1, 1, 4, 0]);
 
         assert_eq!(run(&mut app, 25, 2), (STATE_DONE, 0));
         assert_eq!(run(&mut app, 26, 3), (STATE_DONE, 0));
         assert_eq!(app.take_cushion_policy_to_save(), Some(CushionPolicy::Stable));
         assert_eq!(app.take_abr_floor_to_save(), Some(AbrFloor::Kbps198));
         let after = library(&app);
-        assert_eq!(after[after.len() - 3..], [2, 3, 4]);
+        assert_eq!(after[after.len() - 4..], [2, 3, 4, 0]);
         assert_ne!(after[4..6], before[4..6], "library_rev must move");
 
         // Unchanged values queue no flash write.

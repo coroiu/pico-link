@@ -146,7 +146,7 @@ pub(in crate::app) fn build_ldac_quality_picker_screen(model: &ModelHandle, addr
         // optimistically here.
         Action::None
     };
-    let extras = PickerExtras { help: Some(|key| Some(HelpRef::at_option(&help::QUALITY, key))), footer: None };
+    let extras = PickerExtras { help: Some(|key| Some(HelpRef::at_option(&help::QUALITY, key))), footer: None, help_dyn: None };
     Some(build_picker_view_screen_with(ScreenId::Picker(PickerKind::LdacQuality, addr), "Quality", None, extras, projection, on_pick))
 }
 

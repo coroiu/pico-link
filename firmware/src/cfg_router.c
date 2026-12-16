@@ -727,6 +727,8 @@ pl_cfg_result_t pl_cfg_route(
             info.usb_class_trial = f[2];
             info.usb_class_last_result = f[3];
             info.usb_modes_supported = (uint8_t)PL_UC_MODES_SUPPORTED;
+            // info_ver 10 append (bead pico-link-f1rf.6).
+            info.usb_class_last_trial = uc.last_result == PL_UC_RESULT_REVERTED ? uc.last_trial : 0u;
         }
         // info_ver 7 fields (bead pico-link-l838.3), unconditional from v8: the
         // BLE values stay 0 (from the memset) when BLE is not built.

@@ -61,6 +61,13 @@ static inline uint32_t pl_ldac_encode_calls_per_packet(uint32_t kbps, uint32_t f
 }
 
 
+// Bead pico-link-f1rf.6: does the sink's LDAC capability blob advertise 96 kHz
+// (byte 6 bit 0x04)? Read from the sink's own capabilities, so it is true in
+// every USB mode (a Standard user sees it before switching to Hi-res).
+static inline int pl_ldac_remote_has_96k(const uint8_t *remote_info, uint8_t remote_len) {
+    return remote_info != 0 && remote_len >= 7u && (remote_info[6] & 0x04u) != 0u;
+}
+
 // Which sampling-frequency byte to configure an LDAC sink with (0 = refuse).
 // `remote_byte6` is the sink's capability bitmap, `ring_hz` the PCM ring rate.
 //  - 96 kHz ring and the sink offers 0x04: 96 kHz LDAC (codec rate = ring rate).

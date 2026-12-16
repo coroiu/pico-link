@@ -14,7 +14,7 @@ fn status(active: u8, committed: u8, trial: u8, last_result: u8) -> Event {
 }
 
 fn status_modes(active: u8, committed: u8, trial: u8, last_result: u8, modes_supported: u8) -> Event {
-    Event::UsbClassStatus { active, committed, trial, last_result, modes_supported }
+    Event::UsbClassStatus { active, committed, trial, last_result, modes_supported, last_trial: 0 }
 }
 
 fn open_usb_picker(app: &mut App) {
@@ -206,13 +206,13 @@ fn the_row_and_picker_honour_modes_supported() {
 #[test]
 fn an_unknown_active_class_is_named_neutrally() {
     use super::UsbClassStatus;
-    let s = UsbClassStatus::from_wire(3, 2, 0, 0, 6);
+    let s = UsbClassStatus::from_wire(9, 2, 0, 0, 6, 0);
     assert!(s.offered());
-    assert_eq!(super::screens::usb_audio::row_value(s).as_deref(), Some("Mode 3"));
+    assert_eq!(super::screens::usb_audio::row_value(s).as_deref(), Some("Mode 9"));
     // No notice for a class we cannot name a counterpart of.
     let mut app = App::new(240, 240);
     let depth = app.navigator_depth();
-    app.handle_event(status(3, 2, 0, 2));
+    app.handle_event(status(9, 2, 0, 2));
     assert_eq!(app.navigator_depth(), depth);
 }
 
@@ -320,4 +320,83 @@ fn the_turn_on_rail_word_fits_its_slot() {
     assert_eq!(Verb::TurnOn.as_str(), "turn on");
     let width = face(Role::Rail).width("turn on");
     assert!(width <= crate::render::chrome::RAIL_WIDTH, "{width}");
+}
+
+/// Fit pins for the Hi-res strings the copy design flagged as 0 px margins (bead
+/// `pico-link-f1rf.6`): nothing may be ellipsised, and the notice stays <= 3 lines.
+#[test]
+fn the_hires_strings_fit_where_the_copy_design_flagged_zero_margins() {
+    use crate::render::info::text_measure;
+    use crate::render::text::{face, Role};
+    let body = face(Role::Body);
+    let small = face(Role::Small);
+    let tried = |n: &str| format!("{n} didn't work after two tries. Pico Link is on Standard again.");
+    let unknown = "The new mode didn't work after two tries. Pico Link is on Compatible again.";
+    for (panel, content) in [(240_u32, 206_u32), (320, 286)] {
+        // The notice/confirm card wraps 24 px inside the content width (158 / 238).
+        let measure = if panel == 240 { 158 } else { 238 };
+        let _ = text_measure(content);
+        for text in [tried("Hi-res"), String::from(unknown), String::from("Only helps with 96 kHz music. A new device may appear.")] {
+            let lines = small.wrap(&text, measure, 8);
+            assert!(lines.len() <= 3, "{panel}: {} lines for {text:?}: {lines:?}", lines.len());
+            assert!(lines.iter().all(|l| !l.ends_with('\u{2026}')), "{panel}: ellipsised {text:?}");
+        }
+    }
+    // Device page row: label + value against the 160 px readonly budget at 240 (Row::fit steps the value down a face otherwise).
+    let (label, v48, v96) = (body.width("Max sample rate"), body.width("48 kHz"), body.width("96 kHz"));
+    eprintln!("max-rate row px: label {label} + 48 kHz {v48} = {}, + 96 kHz {v96} = {}", label + v48, label + v96);
+    assert!(label + v48 <= 182 && label + v96 <= 182, "the row overruns the 182 px content width");
+}
+
+#[test]
+fn hires_is_offered_only_with_bit_3_third_in_order_and_confirms_with_its_own_words() {
+    use super::screens::usb_audio::{confirm_body, UsbNotice};
+    use super::UsbClassStatus;
+    assert_eq!(UsbClassStatus::class_name(3), "Hi-res");
+    assert_eq!(confirm_body(3), "Only helps with 96 kHz music. A new device may appear.");
+    // Two-mode image: picker has two rows, so Down twice stays on the last.
+    let mut app = App::new(240, 240);
+    app.handle_event(status_modes(2, 2, 0, 0, 14));
+    open_usb_picker(&mut app);
+    app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+    app.render();
+    assert_eq!(app.current_screen_title(), "USB audio");
+    app.handle_input(vec![]);
+    // Select on the third row is Hi-res: the confirm queues class 3 after the dwell.
+    arm(&mut app);
+    app.handle_input(vec![NavIntent::Select]);
+    assert_eq!(app.poll_command(), Some(Command::SetUsbClass { class: 3 }));
+    // Without bit 3 there is no third row: the same keys land on Compatible.
+    let mut app = App::new(240, 240);
+    app.handle_event(status(2, 2, 0, 0));
+    open_usb_picker(&mut app);
+    app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+    arm(&mut app);
+    app.handle_input(vec![NavIntent::Select]);
+    assert_eq!(app.poll_command(), Some(Command::SetUsbClass { class: 1 }));
+    let _ = UsbNotice::reverted(2, 0, false);
+}
+
+#[test]
+fn the_revert_notice_names_the_failed_mode_or_goes_generic() {
+    let named = |active, tried, hires| super::screens::usb_audio::UsbNotice::reverted(active, tried, hires);
+    let body = |n: &super::screens::usb_audio::UsbNotice| n.body_for_test().to_string();
+    assert_eq!(body(&named(2, 3, true)), "Hi-res didn't work after two tries. Pico Link is on Standard again.");
+    assert_eq!(body(&named(2, 0, true)), "The new mode didn't work after two tries. Pico Link is on Standard again.");
+    // A two-mode image keeps the old derivation.
+    assert_eq!(body(&named(1, 0, false)), "Standard didn't work after two tries. Pico Link is on Compatible again.");
+}
+
+#[test]
+fn a_ldac_96k_flag_reaches_the_model_the_library_tail_and_the_device_row() {
+    let addr = [0x02, 0, 0, 0, 0, 9];
+    let mut app = App::new(240, 240);
+    app.handle_event(Event::PairedDeviceUpserted(super::PairedDevice { addr, name: "B".into(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true }));
+    app.handle_event(Event::LdacSeen { addr });
+    app.handle_event(Event::Ldac96kSeen { addr });
+    let mut buf = vec![0u8; 1536];
+    let n = app.library_snapshot(&mut buf);
+    assert_eq!(buf[n - 1], 0b11, "caps byte: LDAC seen + 96 kHz");
+    app.handle_event(Event::PairedDeviceForgotten { addr });
+    assert!(app.model().ldac_96k_seen.is_empty());
 }

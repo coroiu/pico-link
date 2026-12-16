@@ -83,7 +83,7 @@ bool pl_usb_class_request_switch(uint8_t cls);
 
 // Debug/status snapshot. `trial_boot` = this boot still owes a commit.
 typedef struct {
-    uint8_t active, committed, trial, trial_attempts, last_result;
+    uint8_t active, committed, trial, trial_attempts, last_result, last_trial;
     bool trial_boot;
 } pl_usb_class_status_t;
 void pl_usb_class_status(pl_usb_class_status_t *out);

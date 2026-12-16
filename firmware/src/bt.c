@@ -679,6 +679,10 @@ void pl_bt_push_paired_device_upserted(const uint8_t addr[6], const uint8_t name
         memcpy(key_addr, addr, 6);
         pl_persist_get_codec_prefs(addr, &event.payload.paired_device_upserted.codec_id, &event.payload.paired_device_upserted.codecs);
         event.payload.paired_device_upserted.keyless = gap_get_link_key_for_bd_addr(key_addr, link_key, &link_key_type) ? 0 : 1;
+        // Bead pico-link-f1rf.6: bit 1 of the seen byte = LDAC at 96 kHz advertised (only with bit 0).
+        if (ldac_seen && pl_persist_get_ldac_96k(addr)) {
+            event.payload.paired_device_upserted.ldac_seen |= 2;
+        }
     }
     memcpy(event.payload.paired_device_upserted.addr, addr, 6);
     memcpy(event.payload.paired_device_upserted.name, name, sizeof(event.payload.paired_device_upserted.name));

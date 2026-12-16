@@ -27,17 +27,25 @@ pub(crate) const VOLUME_BOTH_WAYS: &str = volume_both_ways!();
 pub(crate) const VOLUME_ONE_WAY: &str = volume_one_way!();
 const STANDARD_MEANING: &str = concat!("For computers. ", volume_both_ways!());
 const COMPATIBLE_MEANING: &str = concat!("For game consoles and older devices. ", volume_one_way!());
+// Hi-res (bead `pico-link-f1rf.6`, copy: `2026-12-17-hires-ui-copy.md` with the COPY FINAL overrides). The
+// volume sentence is left out of every Hi-res string until a Mac proves it (f1rf.7).
+const HIRES_MEANING: &str = "For 96 kHz music. Headphones that can't play 96 kHz get 48 kHz.";
+const HIRES_INFO: &str = "For 96 kHz music. Headphones that play LDAC at 96 kHz get 96 kHz. Other headphones get 48 kHz.";
+/// The Hi-res confirm's body (the headline is `Switch to Hi-res?`).
+pub(crate) const HIRES_CONFIRM_BODY: &str = "Only helps with 96 kHz music. A new device may appear.";
 
 /// The USB audio picker option keys: the class number (1 = Compatible/UAC1,
 /// 2 = Standard/UAC2).
 const KEY_COMPATIBLE: u64 = 1;
 const KEY_STANDARD: u64 = 2;
+const KEY_HIRES: u64 = 3;
 
 /// What the USB audio picker shows under its rows for the focused mode.
 pub(crate) const fn usb_mode_note(class: u8) -> Option<&'static str> {
     match class {
         1 => Some(COMPATIBLE_MEANING),
         2 => Some(STANDARD_MEANING),
+        3 => Some(HIRES_MEANING),
         _ => None,
     }
 }
@@ -50,6 +58,17 @@ pub(crate) static USB_AUDIO: HelpText = HelpText {
     blocks: &[
         HelpBlock::options(&[KEY_STANDARD], "Standard (UAC2)", STANDARD_MEANING),
         HelpBlock::options(&[KEY_COMPATIBLE], "Compatible (UAC1)", COMPATIBLE_MEANING),
+    ],
+};
+
+/// The USB audio page for an image that offers Hi-res: three blocks, the page
+/// scrolls (274 px at 240).
+pub(crate) static USB_AUDIO_HIRES: HelpText = HelpText {
+    title: "USB audio",
+    blocks: &[
+        HelpBlock::options(&[KEY_STANDARD], "Standard (UAC2)", STANDARD_MEANING),
+        HelpBlock::options(&[KEY_COMPATIBLE], "Compatible (UAC1)", COMPATIBLE_MEANING),
+        HelpBlock::options(&[KEY_HIRES], "Hi-res (UAC2, 96 kHz)", HIRES_INFO),
     ],
 };
 
@@ -200,15 +219,24 @@ pub(crate) static EFFECT: HelpText = HelpText {
 
 pub(crate) static USB_IN: HelpText = HelpText { title: "USB in", blocks: &[HelpBlock::text("The format of the audio coming in over USB.")] };
 
+// Facts: the headphones' LDAC capability byte (a2dp.c) says whether they take 96 kHz; the stream only runs at
+// 96 kHz when USB audio is Hi-res (f1rf.5), everything else gets 48 kHz through the decimator.
+pub(crate) static MAX_SAMPLE_RATE: HelpText = HelpText {
+    title: "Max sample rate",
+    blocks: &[HelpBlock::text("The highest sample rate these headphones accept. They get 96 kHz only when USB audio is set to Hi-res.")],
+};
+
 pub(crate) static A2DP: HelpText = HelpText {
     title: "A2DP",
     blocks: &[HelpBlock::text("The Bluetooth audio connection. Streaming means audio is going to the headphones.")],
 };
 
-/// Every page, for the fit test.
+/// Every page that fits one screen, for the fit test. `USB_AUDIO_HIRES` is
+/// longer on purpose (it scrolls) and has its own pinned test.
 #[cfg(test)]
 pub(crate) static ALL: &[&HelpText] = &[
     &USB_AUDIO,
+    &MAX_SAMPLE_RATE,
     &USB_HIDE,
     &BUFFER,
     &LDAC_MIN,

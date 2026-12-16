@@ -461,7 +461,7 @@ _Static_assert(PL_BOARD_UI_HEAP_BYTES >= (uint32_t)PL_BOARD_LCD_WIDTH * PL_BOARD
 // trial commits; 0 = not pushed yet.
 static void push_usb_class_if_changed(struct PlUi *ui) {
     static uint8_t s_pushed;
-    static uint8_t s_pushed_status[5];
+    static uint8_t s_pushed_status[6];
     pl_usb_class_status_t st;
     pl_usb_class_status(&st);
     if (st.committed != s_pushed && (st.committed == 1 || st.committed == 2)) {
@@ -477,7 +477,7 @@ static void push_usb_class_if_changed(struct PlUi *ui) {
     // one-shot "went back" notice. Only on change (the snapshot is a short
     // interrupt-disabled copy); the first call always pushes.
     static bool s_status_pushed;
-    const uint8_t cur[5] = {st.active, st.committed, st.trial, st.last_result, (uint8_t)PL_UC_MODES_SUPPORTED};
+    const uint8_t cur[6] = {st.active, st.committed, st.trial, st.last_result, (uint8_t)PL_UC_MODES_SUPPORTED, st.last_trial};
     if (s_status_pushed && memcmp(cur, s_pushed_status, sizeof cur) == 0) {
         return;
     }
@@ -486,7 +486,7 @@ static void push_usb_class_if_changed(struct PlUi *ui) {
     struct PlEvent status = {
         .version = PL_EVENT_ABI_VERSION,
         .tag = PL_EVENT_TAG_USB_CLASS_STATUS,
-        .payload = {.usb_class_status = {.active = cur[0], .committed = cur[1], .trial = cur[2], .last_result = cur[3], .modes_supported = cur[4]}},
+        .payload = {.usb_class_status = {.active = cur[0], .committed = cur[1], .trial = cur[2], .last_result = cur[3], .modes_supported = cur[4], .last_trial = cur[5]}},
     };
     pl_ui_push_event(ui, status);
 }

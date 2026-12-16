@@ -45,14 +45,29 @@ pub(crate) struct PickerOption {
 pub(crate) type FooterLookup = fn(ListItemKey) -> Option<&'static str>;
 
 /// What a picker adds to the plain list: Y's info page and a footer note.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct PickerExtras {
     pub help: Option<HelpLookup>,
+    /// Wins over `help` when set.
+    pub help_dyn: Option<crate::render::DynHelpLookup>,
     pub footer: Option<FooterLookup>,
 }
 
-/// Rows of the list above a footer, from the area's top: two rows and a gap.
+/// Rows of the list above a footer, from the area's top, for two rows: two rows and a gap.
 const FOOTER_TOP: u32 = 100;
+/// One picker row's pitch with a footer (first-row inset 6 and a 4 px gap bound the list).
+const FOOTER_ROW_PITCH: u32 = 42;
+
+/// Where the footer starts for `rows` rows: two rows keep the original 100; more
+/// rows push it down by a row each (6 + rows x 42 + 4 = 136 for three), so a
+/// third row is not scrolled under the note.
+fn footer_top(rows: usize) -> u32 {
+    if rows <= 2 {
+        FOOTER_TOP
+    } else {
+        6 + u32::try_from(rows).unwrap_or(u32::MAX / 64) * FOOTER_ROW_PITCH + 4
+    }
+}
 const FOOTER_LINES: usize = 4;
 const FOOTER_PITCH: i32 = 18;
 const FOOTER_SEED: u64 = 52;
@@ -161,6 +176,8 @@ pub(crate) struct PickerView {
     /// -- `set_rows` is itself selection-preserving).
     projection_key: PaintKey,
     footer: Option<FooterLookup>,
+    /// The list's current row count (sizes the footer's top).
+    row_count: usize,
 }
 
 #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)] // pixel geometry of a 240x240 panel
@@ -172,11 +189,12 @@ impl PickerView {
 
     /// The list's own area, and the footer's when there is one.
     fn split(&self, area: Rectangle) -> (Rectangle, Option<Rectangle>) {
-        if self.footer.is_none() || area.size.height <= FOOTER_TOP {
+        let top = footer_top(self.row_count);
+        if self.footer.is_none() || area.size.height <= top {
             return (area, None);
         }
-        let list = Rectangle::new(area.top_left, Size::new(area.size.width, FOOTER_TOP));
-        let footer = Rectangle::new(area.top_left + embedded_graphics::prelude::Point::new(0, FOOTER_TOP as i32), Size::new(area.size.width, area.size.height - FOOTER_TOP));
+        let list = Rectangle::new(area.top_left, Size::new(area.size.width, top));
+        let footer = Rectangle::new(area.top_left + embedded_graphics::prelude::Point::new(0, top as i32), Size::new(area.size.width, area.size.height - top));
         (list, Some(footer))
     }
 }
@@ -206,6 +224,7 @@ impl Widget for PickerView {
         let key = projection_key_of(&options, checked);
         if key != self.projection_key {
             self.list.set_rows(options_to_rows(&options, checked));
+            self.row_count = options.len();
             self.projection_key = key;
         }
     }
@@ -320,16 +339,19 @@ pub(crate) fn build_picker_view_screen_with(
 ) -> Screen {
     let (options, checked) = projection();
     let projection_key = projection_key_of(&options, checked);
+    let row_count = options.len();
     let rows = options_to_rows(&options, checked);
     let on_pick: OnPick = Box::new(on_pick);
     let mut list = FieldList::new(rows).with_leading_gutter().on_activate_key(on_pick);
-    if let Some(help) = extras.help {
+    if let Some(help) = extras.help_dyn {
+        list = list.with_help_dyn(help);
+    } else if let Some(help) = extras.help {
         list = list.with_help(help);
     }
     if let Some(focus) = focus {
         list.focus_key(focus);
     }
-    let view = PickerView { list, projection: Box::new(projection), projection_key, footer: extras.footer };
+    let view = PickerView { list, projection: Box::new(projection), projection_key, footer: extras.footer, row_count };
     Screen::new(title, vec![Box::new(view)]).with_id(id)
 }
 

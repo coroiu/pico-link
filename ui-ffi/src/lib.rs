@@ -2199,6 +2199,10 @@ pub struct PlUsbClassStatusPayload {
     pub last_result: u8,
     /// Bit N set = this image accepts USB class N (`PL_UC_MODES_SUPPORTED`).
     pub modes_supported: u8,
+    /// The class whose trial last reverted (`0` = unknown). RAM-only in C; only
+    /// meaningful while `last_result` is `2`. Appended, additive: a producer that
+    /// predates it leaves `0`, which core reads as "unknown".
+    pub last_trial: u8,
 }
 
 /// One bonded phone in [`PlPhonesPayload`] (bead `pico-link-l838.4`).
@@ -2800,9 +2804,12 @@ pub struct PlPairedDeviceUpsertedPayload {
     /// A `bonded` field would read zero as "keyless" and silently turn every
     /// existing device into `Needs pairing` until the C side learns to set it.
     pub keyless: u8,
-    /// Non-zero = this device has negotiated LDAC at least once
-    /// (`pl_persist_device_record_t::flags` bit 0). Becomes
-    /// [`Event::LdacSeen`] after the upsert. Appended, purely additive, no
+    /// Bit 0 (non-zero) = this device has negotiated LDAC at least once
+    /// (`pl_persist_device_record_t::flags` bit 0); bit 1 = its headphones
+    /// advertised LDAC at 96 kHz (`PL_PERSIST_DEVICE_FLAG_LDAC_96K_SEEN`, bead
+    /// `pico-link-f1rf.6`; C sets it only together with bit 0, so every older
+    /// reader's `!= 0` test is unchanged). Becomes
+    /// [`Event::LdacSeen`] (and [`Event::Ldac96kSeen`]) after the upsert. Appended, purely additive, no
     /// [`PL_EVENT_ABI_VERSION`] bump: zero means "not seen". Never clears
     /// the bit; only Forget does.
     pub ldac_seen: u8,
@@ -3955,7 +3962,7 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             // SAFETY: `tag` says this union holds `usb_class_status`, five `u8`s;
             // core normalises anything that is not a class.
             let payload = unsafe { event.payload.usb_class_status };
-            Event::UsbClassStatus { active: payload.active, committed: payload.committed, trial: payload.trial, last_result: payload.last_result, modes_supported: payload.modes_supported }
+            Event::UsbClassStatus { active: payload.active, committed: payload.committed, trial: payload.trial, last_result: payload.last_result, modes_supported: payload.modes_supported, last_trial: payload.last_trial }
         }
         PlEventTag::PhonesChanged => {
             // SAFETY: `tag` says this union holds `phones`: plain `u8`s only, so
@@ -4024,14 +4031,18 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
     let ldac_seen_addr = match &core_event {
         // SAFETY: a `PairedDeviceUpserted` core event is only built from the
         // `paired_device_upserted` arm of the union.
-        Event::PairedDeviceUpserted(device) if unsafe { event.payload.paired_device_upserted.ldac_seen } != 0 => {
-            Some(device.addr)
+        Event::PairedDeviceUpserted(device) => {
+            let bits = unsafe { event.payload.paired_device_upserted.ldac_seen };
+            (bits != 0).then_some((device.addr, bits & 2 != 0))
         }
         _ => None,
     };
     ui.app.handle_event(core_event);
-    if let Some(addr) = ldac_seen_addr {
+    if let Some((addr, hires)) = ldac_seen_addr {
         ui.app.handle_event(Event::LdacSeen { addr });
+        if hires {
+            ui.app.handle_event(Event::Ldac96kSeen { addr });
+        }
     }
 }
 
@@ -6526,7 +6537,7 @@ mod tests {
             let status = |active, committed, trial, last_result| PlEvent {
                 version: PL_EVENT_ABI_VERSION,
                 tag: PlEventTag::UsbClassStatus as u32,
-                payload: PlEventPayload { usb_class_status: PlUsbClassStatusPayload { active, committed, trial, last_result, modes_supported: 6 } },
+                payload: PlEventPayload { usb_class_status: PlUsbClassStatusPayload { active, committed, trial, last_result, modes_supported: 6, last_trial: 0 } },
             };
             pl_ui_push_event(ui, status(2, 2, 0, 2));
             assert_eq!((*ui).app.model().usb_class.last_result, 2);

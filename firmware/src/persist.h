@@ -563,6 +563,15 @@ bool pl_persist_get_device_settings(const uint8_t addr[6], uint8_t *out_codec_id
 // for that address. async_context only.
 void pl_persist_note_codecs(const uint8_t addr[6], uint8_t codecs);
 
+// Bead pico-link-f1rf.6: the headphones at `addr` advertise LDAC at 96 kHz.
+// Call immediately before pl_persist_save_device_now(addr, true) in the same
+// async_context call; the write that follows sets the record's 96k bit (LDAC
+// seen only). Any other write drops the note. async_context only.
+void pl_persist_note_ldac_96k(const uint8_t addr[6]);
+
+// Whether the stored record says `addr` advertised LDAC at 96 kHz (upsert echo).
+bool pl_persist_get_ldac_96k(const uint8_t addr[6]);
+
 // The codec pin and supported set for the upsert echo (0/0 when unknown).
 void pl_persist_get_codec_prefs(const uint8_t addr[6], uint8_t *out_codec_id, uint8_t *out_codecs);
 

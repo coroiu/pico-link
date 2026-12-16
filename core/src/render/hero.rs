@@ -173,6 +173,26 @@ const VOLUME_LABEL: &str = "VOLUME";
 const VOLUME_ZERO_LABEL: &str = "VOLUME AT 0";
 const VOICE_QUALIFIER: &str = "VOICE";
 const ADAPTIVE_QUALIFIER: &str = "ADAPTIVE";
+
+/// `48 kHz`, `44.1 kHz`, `96 kHz`.
+#[must_use]
+pub(crate) fn format_khz(hz: u32) -> String {
+    match (hz % 1000) / 100 {
+        0 => alloc::format!("{} kHz", hz / 1000),
+        tenth => alloc::format!("{}.{tenth} kHz", hz / 1000),
+    }
+}
+
+/// The label row's qualifier for a plain link: the rate (only passed while USB
+/// audio is Hi-res), then `ADAPTIVE`, joined by a middle dot.
+fn link_qualifier(rate: Option<&str>, adaptive: bool) -> Option<String> {
+    match (rate, adaptive) {
+        (Some(rate), true) => Some(alloc::format!("{rate} \u{b7} {ADAPTIVE_QUALIFIER}")),
+        (Some(rate), false) => Some(String::from(rate)),
+        (None, true) => Some(String::from(ADAPTIVE_QUALIFIER)),
+        (None, false) => None,
+    }
+}
 const VOICE_STARTING_TEXT: &str = "Starting mic…";
 const VOICE_STOPPING_TEXT: &str = "Back to music…";
 const VOICE_HINT_TEXT: &str = "Music is mono, lower quality";
@@ -479,6 +499,9 @@ pub struct HeroStatusView {
     voice: Option<HeroVoice>,
     /// Drawn only in [`HeroVoice::On`].
     mic_level: Option<MicLevelDisplay>,
+    /// The link's sample rate as text (`96 kHz`), set only while USB audio is
+    /// Hi-res (bead `pico-link-f1rf.6`); `None` leaves the label row as it was.
+    rate: Option<String>,
 }
 
 impl HeroStatusView {
@@ -497,7 +520,16 @@ impl HeroStatusView {
             battery: None,
             voice: None,
             mic_level: None,
+            rate: None,
         }
+    }
+
+    /// Shows the link's sample rate as a label-row qualifier (`96 kHz`); only
+    /// Home in Hi-res mode passes one. A fallback reason or voice replaces it.
+    #[must_use]
+    pub fn with_rate(mut self, rate: Option<String>) -> Self {
+        self.rate = rate;
+        self
     }
 
     /// The live volume reading; `None` shows no volume anywhere.
@@ -728,7 +760,7 @@ impl HeroStatusView {
             Some(reason.to_uppercase())
         } else {
             let (BitrateStatus::Idle { adaptive } | BitrateStatus::Kbps { adaptive, .. }) = *bitrate;
-            (adaptive && self.voice.is_none()).then(|| String::from(ADAPTIVE_QUALIFIER))
+            link_qualifier(self.rate.as_deref(), adaptive && self.voice.is_none())
         };
         let tone = if switching {
             LabelTone::Quiet
@@ -749,13 +781,15 @@ impl HeroStatusView {
         };
         let (BitrateStatus::Idle { adaptive } | BitrateStatus::Kbps { adaptive, .. }) = *bitrate;
         let reason;
+        let link;
         let qualifier = if self.voice_on() {
             Some(VOICE_QUALIFIER)
         } else if let Some(why) = fallback {
             reason = why.to_uppercase();
             Some(reason.as_str())
         } else {
-            adaptive.then_some(ADAPTIVE_QUALIFIER)
+            link = link_qualifier(self.rate.as_deref(), adaptive);
+            link.as_deref()
         };
         label_row_width(word, qualifier).max(label_row_width(VOLUME_LABEL, None))
     }

@@ -193,7 +193,7 @@ fn emit_library_settings_tail() {
     let paired = alloc::vec![device(0x01, 4), device(0x02, 0), device(0x03, 2)];
     let mut bytes = encode_library_snapshot(&PresetStore::new(), &paired, None, true, &BTreeMap::new(), 1);
     super::library::append_button_map(&mut bytes, [2, 0, 7]);
-    super::library::append_settings_tail(&mut bytes, crate::audio::CushionPolicy::Stable, crate::audio::AbrFloor::Kbps198, &paired);
+    super::library::append_settings_tail(&mut bytes, crate::audio::CushionPolicy::Stable, crate::audio::AbrFloor::Kbps198, &paired, &[addr(0x01), addr(0x03)], &[addr(0x01)]);
     let snap = decode_library_snapshot(&bytes).expect("an older-shaped decode ignores the tail");
     check_or_write_bytes("library-settings-tail.bin", &bytes);
     check_or_write_text("library-settings-tail.json", &snapshot_json(&bytes, &snap));
@@ -289,5 +289,5 @@ fn header_constants_match_this_proto() {
     assert_eq!(LIBRARY_PROTO, 1);
     assert_eq!(EFFECT_RECORD_LEN, 84);
     assert_eq!(DEVICE_RECORD_LEN, 42);
-    assert_eq!(LIBRARY_SNAPSHOT_MAX_LEN, 1035 + 18, "1035 plus the 18-byte phones tail");
+    assert_eq!(LIBRARY_SNAPSHOT_MAX_LEN, 1043 + 18, "1043 plus the 18-byte phones tail");
 }

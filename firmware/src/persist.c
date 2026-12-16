@@ -119,9 +119,17 @@ _Static_assert(sizeof(pl_persist_device_record_t) == 51u, "on-flash device recor
 // pairing/reconnect write, never cleared (Forget deletes the whole record).
 // Every record written before it existed has flags == 0, so no schema bump.
 #define PL_PERSIST_DEVICE_FLAG_LDAC_SEEN 0x01u
-// flags bits 1-7: the codecs this device offered that this board supports,
-// bit n = PL_CODEC_ID n. 0 on older records: not known yet.
-#define PL_PERSIST_DEVICE_FLAG_CODECS 0xFEu
+// flags bits 1-6: the codecs this device offered that this board supports,
+// bit n = PL_CODEC_ID n (ids 1..4 exist; 5 and 6 are headroom). 0 on older
+// records: not known yet.
+#define PL_PERSIST_DEVICE_FLAG_CODECS 0x7Eu
+// flags bit 7 (bead pico-link-f1rf.6): the headphones advertised LDAC at 96 kHz
+// (LDAC capability byte 6 & 0x04) the last time LDAC was negotiated, in any USB
+// mode. Only ever set together with bit 0; never cleared (Forget deletes the
+// record). The design note said "bit 1", but bits 1-4 already hold the codec set.
+// Downgrade: an older firmware masked bits 1-7 as codecs and would read bit 7 as
+// "codec id 7" (harmless, not a PL_CODEC_ID) and drop it on its next write.
+#define PL_PERSIST_DEVICE_FLAG_LDAC_96K_SEEN 0x80u
 
 // Bead pico-link-qivj.5 (S11): PL:S:0, the global display-settings record.
 // Self-versioned SEPARATELY from PL_PERSIST_SCHEMA_VERSION (the device/
@@ -427,6 +435,7 @@ typedef struct {
     // above.
     uint16_t preset_id;
     bool ldac_seen; // PL_PERSIST_DEVICE_FLAG_LDAC_SEEN
+    bool ldac_96k;  // PL_PERSIST_DEVICE_FLAG_LDAC_96K_SEEN
     uint8_t codecs; // PL_PERSIST_DEVICE_FLAG_CODECS
 } pl_persist_slot_t;
 static pl_persist_slot_t s_slots[PL_PERSIST_DEVICE_SLOTS];
@@ -440,6 +449,10 @@ typedef struct {
     uint8_t codecs; // 0 = entry unused
 } pl_persist_noted_codecs_t;
 static pl_persist_noted_codecs_t s_noted[PL_PERSIST_DEVICE_SLOTS];
+// pl_persist_note_ldac_96k(): set just before a pairing/reconnect write for the
+// same address (a2dp.c, one async_context call), consumed by that write.
+static uint8_t s_noted_96k_addr[6];
+static bool s_noted_96k;
 static uint8_t s_noted_next;
 
 static const pl_persist_noted_codecs_t *pl_persist_noted_find(const uint8_t addr[6]) {
@@ -1193,6 +1206,7 @@ void pl_persist_init(void) {
         sl->ldac_quality = rec.ldac_quality;
         sl->preset_id = rec.preset_id;
         sl->ldac_seen = (rec.flags & PL_PERSIST_DEVICE_FLAG_LDAC_SEEN) != 0;
+        sl->ldac_96k = (rec.flags & PL_PERSIST_DEVICE_FLAG_LDAC_96K_SEEN) != 0;
         sl->codecs = rec.flags & PL_PERSIST_DEVICE_FLAG_CODECS;
         any_loaded = true;
         if (rec.mru_seq > max_mru_seq) {
@@ -1566,6 +1580,7 @@ static void pl_persist_merge_duplicate_slot(uint8_t keep, uint8_t dup_slot, cons
     sl->ldac_quality = m.ldac_quality;
     sl->preset_id = m.preset_id;
     sl->ldac_seen = (m.flags & PL_PERSIST_DEVICE_FLAG_LDAC_SEEN) != 0;
+    sl->ldac_96k = (m.flags & PL_PERSIST_DEVICE_FLAG_LDAC_96K_SEEN) != 0;
     sl->codecs = m.flags & PL_PERSIST_DEVICE_FLAG_CODECS;
     pl_log(
         "persist: merged duplicate slot %u into slot %u for %02x:%02x:%02x:%02x:%02x:%02x\r\n", dup_slot, keep, m.addr[0], m.addr[1],
@@ -1728,7 +1743,11 @@ static bool pl_persist_rmw(const uint8_t addr[6], const pl_persist_rmw_fields_t 
 
     if (fields->ldac_seen) {
         rec.flags |= PL_PERSIST_DEVICE_FLAG_LDAC_SEEN;
+        if (s_noted_96k && memcmp(s_noted_96k_addr, addr, 6) == 0) {
+            rec.flags |= PL_PERSIST_DEVICE_FLAG_LDAC_96K_SEEN;
+        }
     }
+    s_noted_96k = false;
     const pl_persist_noted_codecs_t *noted = pl_persist_noted_find(addr);
     if (noted != NULL) {
         rec.flags = (uint8_t)((rec.flags & ~PL_PERSIST_DEVICE_FLAG_CODECS) | noted->codecs);
@@ -1754,6 +1773,7 @@ static bool pl_persist_rmw(const uint8_t addr[6], const pl_persist_rmw_fields_t 
     sl->ldac_quality = rec.ldac_quality;
     sl->preset_id = rec.preset_id;
     sl->ldac_seen = (rec.flags & PL_PERSIST_DEVICE_FLAG_LDAC_SEEN) != 0;
+    sl->ldac_96k = (rec.flags & PL_PERSIST_DEVICE_FLAG_LDAC_96K_SEEN) != 0;
     sl->codecs = rec.flags & PL_PERSIST_DEVICE_FLAG_CODECS;
 
     s_last_write_us = time_us_64();
@@ -1858,6 +1878,16 @@ void pl_persist_note_codecs(const uint8_t addr[6], uint8_t codecs) {
         s_slots[(uint8_t)slot].codecs = set;
         (void)pl_persist_repush_device(addr);
     }
+}
+
+void pl_persist_note_ldac_96k(const uint8_t addr[6]) {
+    memcpy(s_noted_96k_addr, addr, 6);
+    s_noted_96k = true;
+}
+
+bool pl_persist_get_ldac_96k(const uint8_t addr[6]) {
+    int slot = pl_persist_find_slot_for_addr(addr);
+    return slot >= 0 && s_slots[(uint8_t)slot].ldac_96k;
 }
 
 void pl_persist_get_codec_prefs(const uint8_t addr[6], uint8_t *out_codec_id, uint8_t *out_codecs) {

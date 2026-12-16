@@ -435,7 +435,7 @@ fn build_view_bright_picker_screen(state: &Rc<RefCell<DisplaySettingsState>>) ->
         }
         Action::None
     };
-    build_picker_view_screen_with(ScreenId::SettingsPicker(SettingsPickerKind::ViewBright), "View brightness", Some(focus), PickerExtras { help: Some(|_| Some(HelpRef::page(&help::VIEW_BRIGHTNESS))), footer: None }, projection, on_pick)
+    build_picker_view_screen_with(ScreenId::SettingsPicker(SettingsPickerKind::ViewBright), "View brightness", Some(focus), PickerExtras { help: Some(|_| Some(HelpRef::page(&help::VIEW_BRIGHTNESS))), footer: None, help_dyn: None }, projection, on_pick)
 }
 
 /// The Buffer (congestion-cushion) picker's two options (bead
@@ -503,7 +503,7 @@ fn build_abr_floor_picker_screen(abr_floor_state: &Rc<RefCell<AbrFloorState>>) -
         s.save_pending = true;
         Action::None
     };
-    build_picker_view_screen_with(ScreenId::SettingsPicker(SettingsPickerKind::AbrFloor), "LDAC minimum", None, PickerExtras { help: Some(|_| Some(HelpRef::page(&help::LDAC_MIN))), footer: None }, projection, on_pick)
+    build_picker_view_screen_with(ScreenId::SettingsPicker(SettingsPickerKind::AbrFloor), "LDAC minimum", None, PickerExtras { help: Some(|_| Some(HelpRef::page(&help::LDAC_MIN))), footer: None, help_dyn: None }, projection, on_pick)
 }
 
 /// The BUFFER row's picker (bead `pico-link-8pp1.2`, S4) -- built via
@@ -525,7 +525,7 @@ fn build_cushion_picker_screen(cushion_state: &Rc<RefCell<CushionPolicyState>>) 
         s.save_pending = true;
         Action::None
     };
-    build_picker_view_screen_with(ScreenId::SettingsPicker(SettingsPickerKind::Cushion), "Buffer", None, PickerExtras { help: Some(|key| Some(HelpRef::at_option(&help::BUFFER, key))), footer: None }, projection, on_pick)
+    build_picker_view_screen_with(ScreenId::SettingsPicker(SettingsPickerKind::Cushion), "Buffer", None, PickerExtras { help: Some(|key| Some(HelpRef::at_option(&help::BUFFER, key))), footer: None, help_dyn: None }, projection, on_pick)
 }
 
 /// The two Settings pickers (mode, timeout) -- both built via
@@ -585,7 +585,7 @@ pub(crate) fn build_settings_picker_screen(kind: SettingsPickerKind, state: &Rc<
                 Action::None
             };
             let title = if connected { "Connected" } else { "Disconnected" };
-            build_picker_view_screen_with(ScreenId::SettingsPicker(kind), title, Some(focus), PickerExtras { help: Some(if connected { |_| Some(HelpRef::page(&help::SAVER_CONNECTED)) } else { |_| Some(HelpRef::page(&help::SAVER_DISCONNECTED)) }), footer: None }, projection, on_pick)
+            build_picker_view_screen_with(ScreenId::SettingsPicker(kind), title, Some(focus), PickerExtras { help: Some(if connected { |_| Some(HelpRef::page(&help::SAVER_CONNECTED)) } else { |_| Some(HelpRef::page(&help::SAVER_DISCONNECTED)) }), footer: None, help_dyn: None }, projection, on_pick)
         }
         SettingsPickerKind::ScreensaverTimeout => {
             let focus = ListItemKey::from_u64(u64::from(state.borrow().current.timeout.as_secs()));
@@ -600,7 +600,7 @@ pub(crate) fn build_settings_picker_screen(kind: SettingsPickerKind, state: &Rc<
                 s.save_pending = true;
                 Action::None
             };
-            build_picker_view_screen_with(ScreenId::SettingsPicker(kind), "Starts after", Some(focus), PickerExtras { help: Some(|_| Some(HelpRef::page(&help::STARTS_AFTER))), footer: None }, projection, on_pick)
+            build_picker_view_screen_with(ScreenId::SettingsPicker(kind), "Starts after", Some(focus), PickerExtras { help: Some(|_| Some(HelpRef::page(&help::STARTS_AFTER))), footer: None, help_dyn: None }, projection, on_pick)
         }
         SettingsPickerKind::SaverBright => {
             let focus = ListItemKey::from_u64(u64::from(state.borrow().current.saver_bright.to_wire()));
@@ -615,7 +615,7 @@ pub(crate) fn build_settings_picker_screen(kind: SettingsPickerKind, state: &Rc<
                 s.save_pending = true;
                 Action::None
             };
-            build_picker_view_screen_with(ScreenId::SettingsPicker(kind), "Brightness", Some(focus), PickerExtras { help: Some(|_| Some(HelpRef::page(&help::SAVER_BRIGHTNESS))), footer: None }, projection, on_pick)
+            build_picker_view_screen_with(ScreenId::SettingsPicker(kind), "Brightness", Some(focus), PickerExtras { help: Some(|_| Some(HelpRef::page(&help::SAVER_BRIGHTNESS))), footer: None, help_dyn: None }, projection, on_pick)
         }
         SettingsPickerKind::SaverSpeed => {
             let focus = ListItemKey::from_u64(u64::from(state.borrow().current.saver_speed.to_wire()));

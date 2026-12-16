@@ -281,6 +281,11 @@ pub struct BtModel {
     /// disconnected device page's `QUALITY` row and is **never rendered**.
     /// Written by [`Event::LdacSeen`]/[`Event::PairedDeviceForgotten`].
     pub ldac_seen: Vec<DeviceAddr>,
+    /// The subset of [`Self::ldac_seen`] whose headphones advertised LDAC at
+    /// 96 kHz (persisted by C like `ldac_seen`; written by
+    /// [`Event::Ldac96kSeen`]/[`Event::PairedDeviceForgotten`]). Drives the device
+    /// page's `Max sample rate` row and the web's per-device value.
+    pub ldac_96k_seen: Vec<DeviceAddr>,
     /// Which [`PairedDevice::addr`] (if any) the live A2DP link is
     /// currently connected to -- lets the Devices screen pin that device
     /// at the top. Set by [`App::on_connect_succeeded`] and cleared by

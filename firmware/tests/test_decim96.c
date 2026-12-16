@@ -56,6 +56,13 @@ int main(void) {
     assert(pl_ldac_select_fs_byte(96000, 0x30) == 0x10); // 48k only incl 44.1 -> decimator
     assert(pl_ldac_select_fs_byte(96000, 0x20) == 0);    // 44.1k only
     assert(pl_ldac_select_fs_byte(96000, 0x04) == 0x04);
+    // f1rf.6: 96k capability is read from the sink's blob, independent of the ring rate.
+    {
+        const uint8_t xm3[8] = {0x2D, 0x01, 0x00, 0x00, 0xAA, 0x00, 0x3c, 0x07};
+        const uint8_t only48[8] = {0x2D, 0x01, 0x00, 0x00, 0xAA, 0x00, 0x30, 0x07};
+        assert(pl_ldac_remote_has_96k(xm3, 8) && !pl_ldac_remote_has_96k(only48, 8));
+        assert(!pl_ldac_remote_has_96k(xm3, 6) && !pl_ldac_remote_has_96k(0, 8));
+    }
     assert(pl_ldac_local_caps_byte6(48000) == 0x10 && pl_ldac_local_caps_byte6(96000) == 0x14);
     assert(pl_ldac_fs_usable(48000, 48000) && !pl_ldac_fs_usable(48000, 96000));
     assert(pl_ldac_fs_usable(96000, 96000) && pl_ldac_fs_usable(96000, 48000) && !pl_ldac_fs_usable(96000, 44100));

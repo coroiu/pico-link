@@ -1113,7 +1113,7 @@ impl App {
         let mut bytes = library::encode_library_snapshot(&presets, &model.paired, model.connected_addr, presets_ready, &self.preset_persisted_seq, 0);
         bytes[library::OFF_BRIGHTNESS] = self.screen_brightness().to_wire();
         library::append_button_map(&mut bytes, self.button_map().to_wire());
-        library::append_settings_tail(&mut bytes, self.cushion_policy(), self.abr_floor(), &model.paired);
+        library::append_settings_tail(&mut bytes, self.cushion_policy(), self.abr_floor(), &model.paired, &model.ldac_seen, &model.ldac_96k_seen);
         if let Some(phones) = &model.phones {
             phones::append_phones_tail(&mut bytes, phones);
         }

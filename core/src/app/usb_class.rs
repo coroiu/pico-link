@@ -16,10 +16,9 @@ use super::App;
 pub const USB_RESULT_REVERTED: u8 = 2;
 
 /// What C last reported. Every field is `0` (unknown / none) until it reports;
-/// classes are `1` (UAC1, "Compatible"), `2` (UAC2, "Standard") or `3` (UAC2
-/// Hi-res 96 kHz, bead `pico-link-f1rf.4`; named `Mode 3` until the Hi-res UI
-/// bead `f1rf.6` gives it a name, and only ever reported by a firmware built
-/// with it).
+/// classes are `1` (UAC1, "Compatible"), `2` (UAC2, "Standard") or `3` ("Hi-res":
+/// UAC2 at 96 kHz, bead `pico-link-f1rf.4`, UI `f1rf.6`; only ever reported by a
+/// firmware built with it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct UsbClassStatus {
     /// The class this boot enumerated as.
@@ -33,6 +32,10 @@ pub struct UsbClassStatus {
     /// Bit N set = this image accepts class N (`PL_UC_MODES_SUPPORTED`). The
     /// row is offered only when at least two modes are supported.
     pub modes_supported: u8,
+    /// The class whose trial last went back (one-shot context for `last_result`
+    /// = reverted; `0` = unknown, e.g. the notice survived a power cycle).
+    /// RAM-only in C, so it names the failed mode only in the boot that reverted.
+    pub last_trial: u8,
 }
 
 impl UsbClassStatus {
@@ -40,9 +43,9 @@ impl UsbClassStatus {
     /// as none. A non-zero `active` is kept even when it is a class this image
     /// does not know (a future one), so it can be named neutrally.
     #[must_use]
-    pub fn from_wire(active: u8, committed: u8, trial: u8, last_result: u8, modes_supported: u8) -> Self {
+    pub fn from_wire(active: u8, committed: u8, trial: u8, last_result: u8, modes_supported: u8, last_trial: u8) -> Self {
         let class = |v: u8| if matches!(v, 1..=3) { v } else { 0 };
-        Self { active, committed: class(committed), trial: class(trial), last_result, modes_supported }
+        Self { active, committed: class(committed), trial: class(trial), last_result, modes_supported, last_trial: class(last_trial) }
     }
 
     /// The row and screens are only offered once C has reported a class.
@@ -72,6 +75,7 @@ impl UsbClassStatus {
         match class {
             1 => String::from("Compatible"),
             2 => String::from("Standard"),
+            3 => String::from("Hi-res"),
             n => format!("Mode {n}"),
         }
     }
@@ -83,6 +87,7 @@ impl UsbClassStatus {
         match class {
             1 => "For game consoles and older devices",
             2 => "For computers",
+            3 => "For 96 kHz music",
             _ => "",
         }
     }
@@ -109,9 +114,9 @@ impl App {
         self.model.borrow_mut().usb_class = status;
         if status.last_result != USB_RESULT_REVERTED {
             self.usb_notice_shown.set(false);
-        } else if !self.usb_notice_shown.get() && status.known() && matches!(status.active, 1 | 2) {
+        } else if !self.usb_notice_shown.get() && status.known() && matches!(status.active, 1..=3) {
             self.usb_notice_shown.set(true);
-            let notice = UsbNotice::reverted(status.active);
+            let notice = UsbNotice::reverted(status.active, status.last_trial, status.supports(3));
             let commands = Rc::clone(&self.commands);
             let shown: Rc<Cell<bool>> = Rc::clone(&self.usb_notice_shown);
             self.navigator.push(build_usb_notice_screen(notice, commands, shown));

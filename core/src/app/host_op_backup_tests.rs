@@ -584,7 +584,7 @@ fn op_27_queues_a_class_switch_rejects_empty_and_ignores_unknown_classes() {
 // Hi-res (bead pico-link-f1rf.4): value 3 is accepted by op 27 only when the
 // firmware's usb_modes_supported byte (what C reports in UsbClassStatus) has bit 3.
 fn report_modes(app: &mut App, active: u8, committed: u8, modes_supported: u8) {
-    app.handle_event(Event::UsbClassStatus { active, committed, trial: 0, last_result: 0, modes_supported });
+    app.handle_event(Event::UsbClassStatus { active, committed, trial: 0, last_result: 0, modes_supported, last_trial: 0 });
 }
 
 #[test]

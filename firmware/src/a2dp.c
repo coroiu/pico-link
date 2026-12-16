@@ -112,6 +112,7 @@
 #include "codec_negotiate.h"
 #include "codec_sbc.h"
 #include "codec_table.h"
+#include "ldac_rate_logic.h"
 #include "core1_tick_logic.h"
 #include "drain_servo.h" // pl_drain_servo_* -- bead pico-link-ycm2.7.1, the PI rate-matcher moved here from usb_audio.c
 #include "host_clock_ref.h" // pl_host_clock_ref_ppm -- bead pico-link-ycm2.7.1.1, the independent cross-check
@@ -4520,7 +4521,19 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             // ruling exists to bypass.
             // The codec is already negotiated here, and this write happens
             // anyway, so the seen-LDAC bit costs no extra flash write.
-            pl_persist_save_device_now(s_ctx.connect_addr, s_ctx.codec != NULL && s_ctx.codec->codec_id == PL_CODEC_ID_LDAC);
+            // Bead pico-link-f1rf.6: remember that these headphones advertise LDAC at 96 kHz,
+            // from their own capabilities, whatever USB mode or rate this link runs at.
+            const bool ldac_negotiated = s_ctx.codec != NULL && s_ctx.codec->codec_id == PL_CODEC_ID_LDAC;
+            if (ldac_negotiated) {
+                for (size_t i = 0; i < PL_CODEC_COUNT; i++) {
+                    if (PL_CODECS[i]->codec_id == PL_CODEC_ID_LDAC && s_ctx.discovered.vendor[i].offered &&
+                        pl_ldac_remote_has_96k(s_ctx.discovered.vendor[i].info, s_ctx.discovered.vendor[i].info_len)) {
+                        pl_persist_note_ldac_96k(s_ctx.connect_addr);
+                        break;
+                    }
+                }
+            }
+            pl_persist_save_device_now(s_ctx.connect_addr, ldac_negotiated);
 
             // Bead pico-link-4vb.2 (bug 2): the link is fully up here --
             // codec configured, AVDTP media channel open -- so this, not

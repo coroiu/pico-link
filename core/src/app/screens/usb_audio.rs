@@ -1,6 +1,6 @@
 //! The USB AUDIO Settings entry (bead `pico-link-53wk.5`, design
 //! `.planning/design/2026-12-15-usb-mode-ux.md` sec 4): the row's value, the
-//! two-option picker, the "Switch to ...?" confirm, the "Restarting" message
+//! up-to-three-option picker, the "Switch to ...?" confirm, the "Restarting" message
 //! and the "Back to ..." notice. All copy is the design's string table.
 
 use alloc::boxed::Box;
@@ -51,7 +51,7 @@ pub(crate) fn row_value(status: UsbClassStatus) -> Option<String> {
     }
 }
 
-/// Picker options: Standard then Compatible, the check on the active class, the
+/// Picker options: Standard, Compatible, then Hi-res (only when the image has it), the check on the active class, the
 /// trial row's note reading `Trying`. What each mode is for sits under the rows,
 /// for the focused one (see [`help::usb_mode_note`]).
 fn options(status: UsbClassStatus) -> (Vec<PickerOption>, Option<ListItemKey>) {
@@ -64,7 +64,7 @@ fn options(status: UsbClassStatus) -> (Vec<PickerOption>, Option<ListItemKey>) {
             locked: false,
         }
     };
-    let rows: Vec<PickerOption> = [2, 1].into_iter().filter(|c| status.supports(*c)).map(option).collect();
+    let rows: Vec<PickerOption> = [2, 1, 3].into_iter().filter(|c| status.supports(*c)).map(option).collect();
     (rows, Some(ListItemKey::from_u64(u64::from(status.active))))
 }
 
@@ -84,8 +84,14 @@ pub(crate) fn build_usb_audio_picker_screen(model: &ModelHandle, commands: &Rc<R
         let commands = Rc::clone(&commands);
         Action::PushView(Box::new(move || build_confirm_screen(class, commands)))
     };
+    let model_for_help = Rc::clone(model);
+    let help_lookup: crate::render::DynHelpLookup = Rc::new(move |key| {
+        let page = if model_for_help.borrow().usb_class.supports(3) { &help::USB_AUDIO_HIRES } else { &help::USB_AUDIO };
+        Some(HelpRef::at_option(page, key))
+    });
     let extras = PickerExtras {
-        help: Some(|key| Some(HelpRef::at_option(&help::USB_AUDIO, key))),
+        help: None,
+        help_dyn: Some(help_lookup),
         footer: Some(|key| u8::try_from(key.as_u64()).ok().and_then(help::usb_mode_note)),
     };
     build_picker_view_screen_with(ScreenId::SettingsPicker(SettingsPickerKind::UsbClass), USB_AUDIO_TITLE, None, extras, projection, on_pick)
@@ -94,6 +100,9 @@ pub(crate) fn build_usb_audio_picker_screen(model: &ModelHandle, commands: &Rc<R
 /// The confirm body: the target mode's volume behaviour, in the info page's
 /// words, then what the restart may do.
 pub(crate) fn confirm_body(class: u8) -> String {
+    if class == 3 {
+        return String::from(help::HIRES_CONFIRM_BODY);
+    }
     let volume = if class == 1 { help::VOLUME_ONE_WAY } else { help::VOLUME_BOTH_WAYS };
     format!("{volume} A new device may appear.")
 }
@@ -130,11 +139,25 @@ pub(crate) struct UsbNotice {
 }
 
 impl UsbNotice {
-    /// A trial of the other class reverted; `active` is the class now running.
-    pub(crate) fn reverted(active: u8) -> Self {
+    #[cfg(test)]
+    pub(crate) fn body_for_test(&self) -> &str {
+        &self.body
+    }
+
+    /// A trial reverted; `active` is the class now running and `last_trial` the
+    /// class that failed (`0` = C does not know). With two modes the failed one
+    /// is the other; with three (`hires`, the image has Hi-res) it is not
+    /// derivable, so an unknown one gets the generic wording.
+    pub(crate) fn reverted(active: u8, last_trial: u8, hires: bool) -> Self {
         let now = UsbClassStatus::class_name(active);
-        let tried = UsbClassStatus::class_name(UsbClassStatus::other(active));
-        Self { headline: String::from(NOTICE_HEADLINE), body: format!("{tried} didn't work after two tries. Pico Link is on {now} again.") }
+        let body = if matches!(last_trial, 1..=3) && last_trial != active {
+            format!("{} didn't work after two tries. Pico Link is on {now} again.", UsbClassStatus::class_name(last_trial))
+        } else if hires {
+            format!("The new mode didn't work after two tries. Pico Link is on {now} again.")
+        } else {
+            format!("{} didn't work after two tries. Pico Link is on {now} again.", UsbClassStatus::class_name(UsbClassStatus::other(active)))
+        };
+        Self { headline: String::from(NOTICE_HEADLINE), body }
     }
 }
 

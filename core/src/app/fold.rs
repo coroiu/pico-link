@@ -42,6 +42,7 @@ impl App {
             Event::PairedDeviceUpserted(device) => self.on_paired_device_upserted(device),
             Event::PairedDeviceForgotten { addr } => self.on_paired_device_forgotten(addr),
             Event::LdacSeen { addr } => self.on_ldac_seen(addr),
+            Event::Ldac96kSeen { addr } => self.on_ldac_96k_seen(addr),
             Event::PairedStoreFull => self.on_paired_store_full(),
             Event::LevelsChanged { peak_l, peak_r, rms_l, rms_r } => self.on_levels_changed(peak_l, peak_r, rms_l, rms_r),
             Event::VolumeChanged { level, muted, source } => self.on_volume_changed(level, muted, source),
@@ -60,8 +61,8 @@ impl App {
             Event::AbrFloorLoaded { floor } => {
                 self.set_abr_floor(AbrFloor::from_wire(floor));
             }
-            Event::UsbClassStatus { active, committed, trial, last_result, modes_supported } => {
-                self.set_usb_class_status(UsbClassStatus::from_wire(active, committed, trial, last_result, modes_supported));
+            Event::UsbClassStatus { active, committed, trial, last_result, modes_supported, last_trial } => {
+                self.set_usb_class_status(UsbClassStatus::from_wire(active, committed, trial, last_result, modes_supported, last_trial));
             }
             Event::PhonesChanged { window_open, phones } => {
                 self.set_phones(super::PhonesState::from_wire(window_open, &phones));
@@ -335,6 +336,7 @@ impl App {
             let mut model = self.model.borrow_mut();
             model.paired.retain(|d| d.addr != addr);
             model.ldac_seen.retain(|a| *a != addr);
+            model.ldac_96k_seen.retain(|a| *a != addr);
         }
         self.mark_model_changed();
     }
@@ -345,6 +347,15 @@ impl App {
             return;
         }
         self.model.borrow_mut().ldac_seen.push(addr);
+        self.mark_model_changed();
+    }
+
+    /// Folds one [`Event::Ldac96kSeen`] into [`BtModel::ldac_96k_seen`].
+    fn on_ldac_96k_seen(&mut self, addr: DeviceAddr) {
+        if self.model.borrow().ldac_96k_seen.contains(&addr) {
+            return;
+        }
+        self.model.borrow_mut().ldac_96k_seen.push(addr);
         self.mark_model_changed();
     }
 

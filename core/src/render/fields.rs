@@ -32,7 +32,7 @@ use crate::input::NavIntent;
 
 use super::canvas::Canvas;
 use super::ctx::RenderCtx;
-use super::info::{open_info, y_contribution, HelpLookup, HelpRef};
+use super::info::{open_info, y_contribution, DynHelpLookup, HelpLookup, HelpRef};
 use super::list::{reconcile_top_index, ListItemKey};
 use super::menu::{draw_row, row_slot, Row, RowEnd, FIELD_PITCH, FIRST_ROW_INSET};
 use super::paint_key::{PaintKey, PaintPlan};
@@ -320,6 +320,8 @@ pub struct FieldList {
     editing: bool,
     /// Which info page the selected row opens on Y -- see [`Self::with_help`].
     help: Option<HelpLookup>,
+    /// [`Self::with_help_dyn`]: a lookup that closes over model state.
+    help_dyn: Option<DynHelpLookup>,
 }
 
 type OnStep = Box<dyn Fn(ListItemKey, Step) -> Action>;
@@ -339,6 +341,7 @@ impl FieldList {
             knob_edit: false,
             editing: false,
             help: None,
+            help_dyn: None,
         }
     }
 
@@ -352,10 +355,22 @@ impl FieldList {
         self
     }
 
+    /// [`Self::with_help`] for a lookup that needs live state (the USB audio
+    /// page has a Hi-res block only when the image offers it).
+    #[must_use]
+    pub fn with_help_dyn(mut self, lookup: DynHelpLookup) -> Self {
+        self.help_dyn = Some(lookup);
+        self
+    }
+
     /// The info page the selected row opens, if any.
     fn help_for_selected(&self) -> Option<HelpRef> {
+        let key = self.rows.get(self.selected)?.key?;
+        if let Some(lookup) = &self.help_dyn {
+            return lookup(key);
+        }
         let lookup = self.help?;
-        lookup(self.rows.get(self.selected)?.key?)
+        lookup(key)
     }
 
     /// For a device with a knob and no Left/Right. `A` on a focused `Value`
@@ -750,7 +765,7 @@ impl Widget for FieldList {
 
     /// Y's rail label, when this list has help at all.
     fn chrome_contribution(&self, _ctx: &RenderCtx) -> Option<ChromeContribution> {
-        self.help.map(|_| y_contribution(self.help_for_selected().is_some()))
+        (self.help.is_some() || self.help_dyn.is_some()).then(|| y_contribution(self.help_for_selected().is_some()))
     }
 
     // `redraw_after` is deliberately NOT overridden here -- the default

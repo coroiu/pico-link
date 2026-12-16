@@ -83,7 +83,7 @@ pub(in crate::app) fn build_codec_picker_screen(
         let commands = Rc::clone(&commands);
         Action::PushView(Box::new(move || build_wizard_screen_titled(title, phase, model, commands)))
     };
-    let extras = PickerExtras { help: Some(|_| Some(HelpRef::page(&help::CODEC))), footer: None };
+    let extras = PickerExtras { help: Some(|_| Some(HelpRef::page(&help::CODEC))), footer: None, help_dyn: None };
     build_picker_view_screen_with(ScreenId::Picker(PickerKind::Codec, addr), "Codec", None, extras, projection, on_pick)
 }
 

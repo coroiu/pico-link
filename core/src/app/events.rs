@@ -477,6 +477,10 @@ pub enum Event {
     /// Follows that device's [`Event::PairedDeviceUpserted`]; see
     /// [`BtModel::ldac_seen`].
     LdacSeen { addr: DeviceAddr },
+    /// `addr`'s headphones advertised LDAC at 96 kHz the last time LDAC was
+    /// negotiated with them (bead `pico-link-f1rf.6`), in any USB mode. Follows
+    /// [`Event::LdacSeen`]; see [`BtModel::ldac_96k_seen`].
+    Ldac96kSeen { addr: DeviceAddr },
     /// The flash store refused a save because every slot already held a
     /// *different* address ("must never silently evict"). Carries no
     /// payload -- there is nothing more specific to report than "full".
@@ -596,7 +600,7 @@ pub enum Event {
     /// else reads as none (`0`); an unknown non-zero `active` is shown as
     /// `Mode N`. `modes_supported` is a bitmask (bit N = class N accepted); the
     /// row is hidden unless two or more are set.
-    UsbClassStatus { active: u8, committed: u8, trial: u8, last_result: u8, modes_supported: u8 },
+    UsbClassStatus { active: u8, committed: u8, trial: u8, last_result: u8, modes_supported: u8, last_trial: u8 },
     /// Bead `pico-link-l838.4`: the allow window and the bonded phones, pushed by
     /// C at boot and on any change. Only a BLE-control build sends it.
     PhonesChanged { window_open: bool, phones: alloc::vec::Vec<super::PhoneEntry> },

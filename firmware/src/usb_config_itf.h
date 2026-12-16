@@ -260,15 +260,16 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
 #define PL_CONFIG_LIBRARY_BUF_LEN 1536
 
 // Ceiling on a fully-populated GET_LIBRARY snapshot (1022 of records plus
-// the 3-byte button-map tail and the 10-byte settings tail) (see PL_CONFIG_LIBRARY_BUF_LEN's comment) -- reported to hosts
+// the 3-byte button-map tail and the 18-byte settings tail: cushion, floor, then
+// a quality byte and an LDAC capability byte per device, bead pico-link-f1rf.6) (see PL_CONFIG_LIBRARY_BUF_LEN's comment) -- reported to hosts
 // via GET_INFO's `library_max_len` (info_ver 2) so a host can size its own
 // read buffer without hardcoding core's per-record layout.
 // BLE-control builds add the 18-byte phones tail (bead pico-link-l838.4); other
-// builds keep reporting 1035 so their GET_INFO stays byte-identical.
+// builds keep reporting 1043 (f1rf.6: was 1035 before the LDAC capability bytes).
 #if PL_BLE_CONTROL
-#define PL_CFG_LIBRARY_MAX_LEN 1053
+#define PL_CFG_LIBRARY_MAX_LEN 1061
 #else
-#define PL_CFG_LIBRARY_MAX_LEN 1035
+#define PL_CFG_LIBRARY_MAX_LEN 1043
 #endif
 
 // --- GET_RADIO (0x08) -- bead pico-link-jyhk.29 ---
@@ -307,7 +308,8 @@ _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image 
 // does not apply is zero; `#if` is allowed around values, never around fields.
 // (v6 and v7 never shipped: v0.18.0 speaks v5.)
 // info_ver 9 (bead pico-link-dag6.6) appends one byte, `usb_hide` (100 bytes).
-#define PL_CFG_INFO_VERSION            9
+// info_ver 10 (bead pico-link-f1rf.6) appends one byte, `usb_class_last_trial` (101 bytes).
+#define PL_CFG_INFO_VERSION            10
 #define PL_CFG_IMPORT_PROTO_VERSION    1
 #define PL_CFG_STATUS_VERSION          1
 #define PL_CFG_TELEMETRY_PROTO_VERSION 1
@@ -439,6 +441,11 @@ typedef struct __attribute__((packed)) {
     // PL_CFG_USB_HIDE_ENABLED = the setting is On; PL_CFG_USB_HIDE_HIDDEN = the
     // hidden USB personality is being presented right now. ---
     uint8_t usb_hide;
+    // --- info_ver 10 append (bead pico-link-f1rf.6): the class whose trial last
+    // reverted (1, 2 or 3; 0 = unknown). Meaningful only while usb_class_last_result
+    // is 2 (reverted); RAM-only in C, so it survives only until a power cycle. A
+    // host names the failed mode with it and falls back to generic words on 0. ---
+    uint8_t usb_class_last_trial;
 } pl_cfg_info_wire_t;
 #define PL_CFG_USB_HIDE_ENABLED (1u << 0)
 #define PL_CFG_USB_HIDE_HIDDEN  (1u << 1)
@@ -458,8 +465,9 @@ typedef struct __attribute__((packed)) {
 // must also update whichever fixture golden it affects (and bump the
 // affected PL_CFG_*_VERSION) or the web companion's GET_INFO decode
 // silently breaks against real hardware.
-_Static_assert(sizeof(pl_cfg_info_wire_t) == 100, "pl_cfg_info_wire_t size changed -- info_ver 9 is 99 (v8: 62 (v6) + 3 BLE u8 + esp_state + esp_version_len + esp_version[32]) + usb_hide");
+_Static_assert(sizeof(pl_cfg_info_wire_t) == 101, "pl_cfg_info_wire_t size changed -- info_ver 10 is 100 (v9: 99 (v8: 62 (v6) + 3 BLE u8 + esp_state + esp_version_len + esp_version[32]) + usb_hide) + usb_class_last_trial");
 _Static_assert(offsetof(pl_cfg_info_wire_t, usb_hide) == 99, "usb_hide moved");
+_Static_assert(offsetof(pl_cfg_info_wire_t, usb_class_last_trial) == 100, "usb_class_last_trial moved");
 _Static_assert(offsetof(pl_cfg_info_wire_t, usb_class_last_result) == 60, "usb_class_last_result moved");
 _Static_assert(offsetof(pl_cfg_info_wire_t, transport) == 62, "transport moved");
 _Static_assert(offsetof(pl_cfg_info_wire_t, esp_state) == 65, "esp_state moved");

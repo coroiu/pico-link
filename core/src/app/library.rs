@@ -64,7 +64,10 @@
 //! firmware: the button-map tail (`single, double, hold`), then the settings
 //! tail: `cushion_policy` (`u8`), `abr_floor` (`u8`), then one saved
 //! `ldac_quality` byte per device record, in record order (`0` = never
-//! chosen, `1`..`3` pinned, `4` Adaptive). `lib_proto` is unchanged.
+//! chosen, `1`..`3` pinned, `4` Adaptive), then one LDAC capability byte per device
+//! record (bead `pico-link-f1rf.6`; bit0 LDAC negotiated, bit1 the headphones
+//! advertised LDAC at 96 kHz, only with bit0; absent from older firmware, so a
+//! host reads it only when `len` covers it). `lib_proto` is unchanged.
 //!
 //! Then, only on a BLE-control build (bead `pico-link-l838.4`, design section
 //! 5.3), the phones tail ([`super::phones::append_phones_tail`]): `window_state`
@@ -115,16 +118,27 @@ pub(crate) const LIBRARY_SNAPSHOT_MAX_LEN: usize =
 /// The button-map tail.
 pub(crate) const BUTTON_MAP_LEN: usize = 3;
 
-/// The settings tail at [`MAX_PAIRED_DEVICES`]: two global settings plus one
-/// quality byte per device.
+/// Per-device LDAC capability byte (the settings tail's second per-device run).
+/// Bit 0: LDAC has been negotiated with these headphones. Bit 1: they advertised
+/// LDAC at 96 kHz (the web's `Max sample rate`). Bit 1 is only ever set with bit 0.
+pub(crate) const DEVICE_CAPS_LDAC_SEEN: u8 = 1 << 0;
+pub(crate) const DEVICE_CAPS_LDAC_96K: u8 = 1 << 1;
+
+/// The settings tail at [`MAX_PAIRED_DEVICES`]: two global settings, one quality
+/// byte per device, then one LDAC capability byte per device (bead
+/// `pico-link-f1rf.6`).
 #[allow(dead_code)] // Only sizes the snapshot ceiling, itself host/test-only.
-pub(crate) const SETTINGS_TAIL_MAX_LEN: usize = 2 + MAX_PAIRED_DEVICES;
+pub(crate) const SETTINGS_TAIL_MAX_LEN: usize = 2 + 2 * MAX_PAIRED_DEVICES;
 
 /// Appends the settings tail (after the button map) and counts it in `len`.
 #[allow(clippy::cast_possible_truncation)] // <= LIBRARY_SNAPSHOT_MAX_LEN.
-pub(crate) fn append_settings_tail(bytes: &mut Vec<u8>, cushion: CushionPolicy, floor: AbrFloor, paired: &[PairedDevice]) {
+pub(crate) fn append_settings_tail(bytes: &mut Vec<u8>, cushion: CushionPolicy, floor: AbrFloor, paired: &[PairedDevice], ldac_seen: &[[u8; 6]], ldac_96k_seen: &[[u8; 6]]) {
     bytes.extend_from_slice(&[cushion.to_wire(), floor.to_wire()]);
     bytes.extend(paired.iter().take(MAX_PAIRED_DEVICES).map(|d| d.ldac_quality));
+    bytes.extend(paired.iter().take(MAX_PAIRED_DEVICES).map(|d| {
+        let seen = ldac_seen.contains(&d.addr);
+        (u8::from(seen) * DEVICE_CAPS_LDAC_SEEN) | (u8::from(seen && ldac_96k_seen.contains(&d.addr)) * DEVICE_CAPS_LDAC_96K)
+    }));
     let len = bytes.len() as u16;
     bytes[OFF_LEN..OFF_LEN + 2].copy_from_slice(&len.to_le_bytes());
 }
@@ -490,7 +504,7 @@ mod tests {
 
         let bytes = encode_library_snapshot(&presets, &paired, None, true, &seqs, 1);
         assert_eq!(bytes.len(), LIBRARY_SNAPSHOT_MAX_LEN - BUTTON_MAP_LEN - SETTINGS_TAIL_MAX_LEN - super::super::phones::PHONES_TAIL_MAX_LEN);
-        assert_eq!(LIBRARY_SNAPSHOT_MAX_LEN, 1035 + 18, "design section 3's 1022 of records plus the button-map and settings tails");
+        assert_eq!(LIBRARY_SNAPSHOT_MAX_LEN, 1043 + 18, "design section 3's 1022 of records plus the button-map and settings tails");
 
         let snap = decode_library_snapshot(&bytes).unwrap();
         assert_eq!(snap.effects.len(), MAX_PRESETS);

@@ -54,6 +54,11 @@ typedef struct {
     uint8_t trial;          // 0 = none, else the candidate class
     uint8_t trial_attempts; // 0..PL_UC_MAX_ATTEMPTS
     uint8_t last_result;    // PL_UC_RESULT_*, one-shot
+    // RAM only, NEVER stored (the PL:S:12 record layout is unchanged, so an older
+    // firmware reads it as before): the class whose trial last reverted, 0 =
+    // unknown. Set by the boot that reverts, cleared with the one-shot result, so
+    // it names the failed mode only until a power cycle (bead pico-link-f1rf.6).
+    uint8_t last_trial;
 } pl_uc_state_t;
 
 // A class this image accepts: exactly the bits of PL_UC_MODES_SUPPORTED.
@@ -174,6 +179,7 @@ static inline pl_uc_boot_t pl_uc_boot_decide(pl_uc_rec_kind_t kind, const pl_uc_
         out.next.trial = 0;
         out.next.trial_attempts = 0;
         out.next.last_result = PL_UC_RESULT_REVERTED;
+        out.next.last_trial = stored->trial;
         out.use_class = stored->committed;
         out.write = true;
         return out;
@@ -210,6 +216,7 @@ static inline bool pl_uc_commit(pl_uc_state_t *s) {
     s->trial = 0;
     s->trial_attempts = 0;
     s->last_result = PL_UC_RESULT_COMMITTED;
+    s->last_trial = 0;
     return true;
 }
 
@@ -241,6 +248,7 @@ static inline bool pl_uc_ack_result(pl_uc_state_t *s) {
         return false;
     }
     s->last_result = PL_UC_RESULT_NONE;
+    s->last_trial = 0;
     return true;
 }
 

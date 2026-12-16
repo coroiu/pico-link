@@ -57,6 +57,20 @@ const FORGET_ROW_KEY: ListItemKey = ListItemKey::from_u64(5);
 const QUALITY_ROW_KEY: ListItemKey = ListItemKey::from_u64(6);
 /// The `EFFECT` row's identity key -- bead `pico-link-ryw.7`.
 const EFFECT_ROW_KEY: ListItemKey = ListItemKey::from_u64(7);
+/// The `Max sample rate` row (bead `pico-link-f1rf.6`).
+const MAX_RATE_ROW_KEY: ListItemKey = ListItemKey::from_u64(9);
+
+/// The `Max sample rate` row: shown only when this image has Hi-res and LDAC has
+/// been negotiated with these headphones (the capability is read from their LDAC
+/// capabilities then; before that there is nothing true to say, so no row, not a
+/// dash). 96 kHz in the primary tone, 48 kHz as a plain secondary fact.
+fn max_rate_row(model: &BtModel, addr: DeviceAddr) -> Option<FieldRow> {
+    if !model.usb_class.supports(3) || !model.ldac_seen.contains(&addr) {
+        return None;
+    }
+    let (value, tone) = if model.ldac_96k_seen.contains(&addr) { ("96 kHz", Tone::Primary) } else { ("48 kHz", Tone::Secondary) };
+    Some(FieldRow::readonly("Max sample rate").with_value(String::from(value), tone).with_key(MAX_RATE_ROW_KEY))
+}
 
 /// Whether the device page's `QUALITY` row (and its picker) should be
 /// shown at all -- "the row is absent, not dim" when LDAC isn't
@@ -174,6 +188,7 @@ fn device_page_rows(model: &BtModel, presets: &PresetStore, addr: DeviceAddr) ->
     }
 
     // Live fields: dashed unless this is the connected device.
+    rows.extend(max_rate_row(model, addr));
     let sample_rate = model.connected_codec.as_ref().filter(|c| connected && c.sample_rate_hz != 0);
     rows.push(live_row("Sample rate", sample_rate.map(|c| (format_khz(c.sample_rate_hz), Tone::Primary))).with_key(SAMPLE_RATE_ROW_KEY));
     let status = model.stream_status.filter(|_| connected);
@@ -207,6 +222,7 @@ fn device_page_help(key: ListItemKey) -> Option<HelpRef> {
         QUALITY_ROW_KEY => &help::QUALITY,
         EFFECT_ROW_KEY => &help::EFFECT,
         USB_IN_ROW_KEY => &help::USB_IN,
+        MAX_RATE_ROW_KEY => &help::MAX_SAMPLE_RATE,
         A2DP_ROW_KEY => &help::A2DP,
         _ => return None,
     };
@@ -221,10 +237,7 @@ fn live_row(label: &'static str, value: Option<(String, Tone)>) -> FieldRow {
 
 /// `48 kHz`, `44.1 kHz`.
 fn format_khz(hz: u32) -> String {
-    match (hz % 1000) / 100 {
-        0 => format!("{} kHz", hz / 1000),
-        tenth => format!("{}.{tenth} kHz", hz / 1000),
-    }
+    crate::render::hero::format_khz(hz)
 }
 
 fn microphone_note(voice: VoiceState) -> Option<&'static str> {
@@ -444,6 +457,7 @@ impl DevicePageView {
             key = key.fold_str(&device.name);
             key = key.fold(u64::from(device.ldac_quality));
             key = key.fold(u64::from(model.ldac_seen.contains(&addr)));
+            key = key.fold(u64::from(model.ldac_96k_seen.contains(&addr)) | u64::from(model.usb_class.supports(3)) << 1);
             device.preset_id
         });
         key = key.fold(u64::from(model.ldac_live_kbps.unwrap_or(0)));

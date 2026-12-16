@@ -421,6 +421,45 @@ static void put_dev(uint8_t slot, const uint8_t addr[6], uint8_t codec, uint8_t 
     fake_store(NULL, TAG(PL_PERSIST_KIND_DEVICE, slot), (const uint8_t *)&r, sizeof(r));
 }
 
+// Bead pico-link-f1rf.6: flags bit 7 = LDAC_96K_SEEN, beside LDAC_SEEN (bit 0) and
+// the codec set (bits 1-6). An older record without it reads false; a noted 96k
+// plus an LDAC pairing write sets it and keeps every other bit; a write without
+// the note keeps what was stored and a non-LDAC write never sets it.
+static void ldac_96k_flag_round_trips_and_keeps_the_codec_bits(void) {
+    uint8_t a[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0xfe};
+    uint8_t b[6] = {9, 9, 9, 9, 9, 9};
+    put_marker(1);
+    put_dev(0, a, 0, 0, 0, 0x01 | 0x1e, 5, "Buds"); // seen + codecs, no 96k bit (older)
+    pl_persist_init();
+    assert(s_slots[0].ldac_seen && !s_slots[0].ldac_96k && s_slots[0].codecs == 0x1e);
+    assert(!pl_persist_get_ldac_96k(a));
+    // A non-LDAC write with a stray note must not set the bit.
+    pl_persist_note_ldac_96k(a);
+    (void)pl_persist_save_device_now(a, false);
+    assert(!pl_persist_get_ldac_96k(a));
+    // LDAC + note sets it, codecs and LDAC_SEEN ride along.
+    pl_persist_note_ldac_96k(a);
+    (void)pl_persist_save_device_now(a, true);
+    assert(pl_persist_get_ldac_96k(a) && s_slots[0].ldac_seen && s_slots[0].codecs == 0x1e);
+    pl_persist_device_record_t r;
+    memcpy(&r, fake_find(TAG(PL_PERSIST_KIND_DEVICE, 0))->data, sizeof(r));
+    assert(r.flags == (0x80 | 0x01 | 0x1e));
+    // A later LDAC write without a note keeps it (never cleared).
+    (void)pl_persist_save_device_now(a, true);
+    assert(pl_persist_get_ldac_96k(a));
+    // The note is consumed by one write and keyed by address: b does not get a's.
+    pl_persist_note_ldac_96k(a);
+    (void)pl_persist_save_device_now(b, true);
+    assert(!pl_persist_get_ldac_96k(b));
+    // Survives a reboot.
+    memset(s_slots, 0, sizeof(s_slots));
+    pl_persist_init();
+    assert(pl_persist_get_ldac_96k(a) && !pl_persist_get_ldac_96k(b));
+    // Forget removes the record and with it the bit.
+    assert(pl_persist_forget_device(a));
+    assert(!pl_persist_get_ldac_96k(a));
+}
+
 static void duplicate_slots_merge_on_load(void) {
     uint8_t a[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0xfe};
     uint8_t b[6] = {9, 9, 9, 9, 9, 9};
@@ -768,6 +807,7 @@ int main(void) {
     run("noted_codecs_held_per_device", noted_codecs_held_per_device);
     run("forget_clears_noted_codecs", forget_clears_noted_codecs);
     run("duplicate slots merge on load", duplicate_slots_merge_on_load);
+    run("ldac 96k flag round trips", ldac_96k_flag_round_trips_and_keeps_the_codec_bits);
     run("saver extras round trip", saver_extras_round_trip);
     run("saver extras v1 record still reads", saver_extras_v1_record_still_reads);
     run("saver extras v2 record migrates", saver_extras_v2_record_migrates);

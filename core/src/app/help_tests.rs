@@ -24,7 +24,7 @@ fn open_settings(app: &mut App) {
 }
 
 fn with_usb_row(app: &mut App) {
-    app.handle_event(Event::UsbClassStatus { active: 2, committed: 2, trial: 0, last_result: 0, modes_supported: 6 });
+    app.handle_event(Event::UsbClassStatus { active: 2, committed: 2, trial: 0, last_result: 0, modes_supported: 6, last_trial: 0 });
 }
 
 fn y(app: &App) -> ButtonLabel {
@@ -289,4 +289,26 @@ fn save_fb(dir: &std::path::Path, name: &str, w: u32, h: u32, fb: &crate::render
         image.put_pixel(pixel.0.x as u32, pixel.0.y as u32, image::Rgb([(c.r() << 3) | (c.r() >> 2), (c.g() << 2) | (c.g() >> 4), (c.b() << 3) | (c.b() >> 2)]));
     }
     save(dir, name, w, h, &image);
+}
+
+/// The three-mode USB audio page does not fit one screen (accepted in the
+/// Hi-res copy design: it scrolls, the picker's footer carries the deciding
+/// fact). Pin its height and that scrolling is what makes it readable.
+#[test]
+fn the_hires_usb_audio_page_scrolls_and_its_height_is_pinned() {
+    for (panel, content, px) in [(240_u32, 206_u32, 274_u32), (320, 286, 220)] {
+        let height = wrapped_height(&help::USB_AUDIO_HIRES, content);
+        assert_eq!(height, px, "{panel} panel");
+        assert!(height > HEIGHT_BUDGET, "{panel}: no longer needs to scroll; move it back into ALL");
+    }
+}
+
+/// The Max sample rate page fits (it is in ALL) and the Hi-res block's heading
+/// and words are the COPY FINAL ones.
+#[test]
+fn the_hires_info_block_uses_the_final_copy() {
+    let block = &help::USB_AUDIO_HIRES.blocks[2];
+    assert_eq!(block.heading, Some("Hi-res (UAC2, 96 kHz)"));
+    assert_eq!(block.body, "For 96 kHz music. Headphones that play LDAC at 96 kHz get 96 kHz. Other headphones get 48 kHz.");
+    assert_eq!(help::USB_AUDIO.blocks.len(), 2, "an image without Hi-res keeps its two blocks");
 }
