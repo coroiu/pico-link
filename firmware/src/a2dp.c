@@ -5719,6 +5719,13 @@ void pl_a2dp_report(uint32_t report_dt_us, uint32_t fault_fill_min_bytes) {
     static uint32_t s_last_dwell_over_bound;
     uint32_t stop_core1_budget_now = s_ctx.stop_core1_budget;
     uint32_t over_now = s_ctx.dwell_over_bound;
+    // Counters reset at STREAM_STARTED: resync instead of printing a wrapped delta.
+    if (over_now < s_last_dwell_over_bound) {
+        s_last_dwell_over_bound = over_now;
+    }
+    if (stop_core1_budget_now < s_last_stop_core1_budget) {
+        s_last_stop_core1_budget = stop_core1_budget_now;
+    }
     if (stop_core1_budget_now != s_last_stop_core1_budget) {
         pl_log(
             "a2dp: core1_budget_trips +%lu (total=%lu) -- 2 ms fill cap retired a backlog; normal\r\n",
