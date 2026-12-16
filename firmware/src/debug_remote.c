@@ -958,11 +958,21 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     // presents, "USBSWAP" only reports. Runs from the superloop.
                     bool accepted = false;
                     if (s_line[7] == ' ') {
+                        pl_usb_presence_policy_suspend(true); // else the policy undoes the force
                         accepted = pl_usb_presence_request(strtol(s_line + 8, NULL, 10) != 0);
                     }
                     pl_log("debug-remote: USBSWAP hidden=%d swapping=%d swaps=%u accepted=%d\r\n",
                            (int)pl_usb_presence_hidden(), (int)pl_usb_presence_swapping(),
                            pl_usb_presence_swap_count(), (int)accepted);
+                } else if (strcmp(s_line, "USBHIDE") == 0 || strncmp(s_line, "USBHIDE ", 8) == 0) {
+                    // Bead pico-link-dag6.4: toggle the hide-when-no-headphones
+                    // setting (and resume the policy after a USBSWAP force).
+                    if (s_line[7] == ' ') {
+                        pl_usb_hide_set_enabled(strtol(s_line + 8, NULL, 10) != 0);
+                    }
+                    pl_log("debug-remote: USBHIDE enabled=%d hidden=%d swaps=%u link=%d\r\n",
+                           (int)pl_usb_hide_enabled(), (int)pl_usb_presence_hidden(),
+                           pl_usb_presence_swap_count(), (int)pl_bt_link_connected());
                 } else if (strncmp(s_line, "RBLOG ", 6) == 0) {
                     s_rblog = strtol(s_line + 6, NULL, 10) != 0;
                     pl_log("debug-remote: RBLOG %d\r\n", (int)s_rblog);

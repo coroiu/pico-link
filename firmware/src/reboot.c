@@ -74,6 +74,10 @@ void pl_reboot_request_bootsel(uint32_t disable_interface_mask) {
     request(PL_REBOOT_TO_BOOTSEL, disable_interface_mask);
 }
 
+bool pl_reboot_pending(void) {
+    return s_requested;
+}
+
 void pl_reboot_service(void) {
     if (!s_requested) {
         return;

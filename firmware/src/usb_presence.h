@@ -28,4 +28,16 @@ void pl_usb_presence_service(void);
 // Completed swaps since boot (debug status).
 unsigned pl_usb_presence_swap_count(void);
 
+// Bead pico-link-dag6.4: the "hide when no headphones" setting. A runtime variable,
+// default Off; dag6.6 wires the setter to persistence and the settings UI.
+bool pl_usb_hide_enabled(void);
+void pl_usb_hide_set_enabled(bool enabled);
+
+#ifdef PL_DEBUG_REMOTE
+// USBSWAP forces a personality; that suspends the policy so it is not undone
+// the next pass. USBHIDE (set_enabled) resumes it.
+void pl_usb_presence_policy_suspend(bool suspend);
+bool pl_usb_presence_policy_suspended(void);
+#endif
+
 #endif // PICO_LINK_USB_PRESENCE_H
