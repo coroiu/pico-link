@@ -29,6 +29,7 @@
 #include "pico_link_ui.h"
 #include "usb_class.h"
 #include "usb_class_logic.h"
+#include "usb_presence.h"
 #include "usb_pump.h"
 #include "a2dp.h"
 #if PL_BOARD_HAS_ESP32
@@ -740,6 +741,9 @@ pl_cfg_result_t pl_cfg_route(
 #endif
             pl_cfg_info_esp_fields(PL_BOARD_HAS_ESP32 != 0, esp_ver_state, esp_ver, &info.esp_state, &info.esp_version_len, info.esp_version);
         }
+        // info_ver 9 append (bead pico-link-dag6.6). Read-only: the setting and the
+        // personality being presented right now.
+        info.usb_hide = (uint8_t)((pl_usb_hide_enabled() ? PL_CFG_USB_HIDE_ENABLED : 0u) | (pl_usb_presence_hidden() ? PL_CFG_USB_HIDE_HIDDEN : 0u));
         pl_cfg_result_t r = reply(&info, (uint16_t)sizeof(info), wLength, reply_buf, reply_cap);
         // Only a reply long enough to carry last_result consumes the one-shot.
         // (Set at build time, not at the status stage: delivery is not

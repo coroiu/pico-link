@@ -96,6 +96,7 @@ bool pl_a2dp_streaming(void) { return false; }
 bool pl_bt_enqueue_abr_floor_write(void) { return true; }
 bool pl_bt_enqueue_brightness_write(void) { return true; }
 bool pl_bt_enqueue_audio_warnings_write(void) { return true; }
+bool pl_bt_enqueue_usb_hide_write(void) { return true; }
 bool pl_bt_enqueue_usb_class_write(void) { return true; }
 bool pl_bt_enqueue_button_map_write(void) { return true; }
 bool pl_bt_enqueue_cushion_policy_write(void) { return true; }
@@ -288,6 +289,50 @@ static void np_settings_survive_reboot(void) {
     pl_persist_init();
     assert(pl_persist_boot_np_settings(&packed, &percent, &meter, &bar));
     assert(packed == 0x2b && percent == 30 && meter == 0 && bar == 1);
+}
+
+// pico-link-dag6.6: PL:S:13 "Hide USB audio". Absent = Off; a write survives a
+// reboot; Off again leaves a record that reads back Off; a record failing its CRC
+// or version reads as Off and is neither rewritten nor deleted.
+static void usb_hide_survives_reboot_and_defaults_off(void) {
+    pl_persist_init();
+    uint8_t on = 9;
+    assert(!pl_persist_boot_usb_hide(&on) && on == 0);
+    pl_persist_request_usb_hide(1);
+    pl_persist_execute_pending_usb_hide_write();
+    assert(fake_find(TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_USB_HIDE)));
+
+    s_usb_hide = 0; // reboot: drop RAM, keep flash
+    pl_persist_init();
+    on = 9;
+    assert(pl_persist_boot_usb_hide(&on) && on == 1);
+
+    pl_persist_request_usb_hide(0);
+    pl_persist_execute_pending_usb_hide_write();
+    s_usb_hide = 0;
+    pl_persist_init();
+    assert(!pl_persist_boot_usb_hide(&on) && on == 0);
+}
+
+static void usb_hide_bad_record_reads_off_and_is_kept(void) {
+    pl_persist_init();
+    pl_persist_request_usb_hide(1);
+    pl_persist_execute_pending_usb_hide_write();
+    fake_tag_t *t = fake_find(TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_USB_HIDE));
+    assert(t && t->len == 4);
+    uint8_t good[4];
+    memcpy(good, t->data, 4);
+    for (int field = 0; field < 2; field++) { // 0: version byte, 1: CRC
+        uint8_t bad[4];
+        memcpy(bad, good, 4);
+        bad[field == 0 ? 0 : 2] ^= 0x40;
+        fake_store(NULL, TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_USB_HIDE), bad, 4);
+        s_usb_hide = 0;
+        pl_persist_init();
+        uint8_t on = 9;
+        assert(!pl_persist_boot_usb_hide(&on) && on == 0);
+        assert_tag_is(TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_USB_HIDE), bad, 4);
+    }
 }
 
 // pico-link-2tc2.13: the codec pin and the supported set outlive a reboot,
@@ -684,6 +729,8 @@ int main(void) {
     run("preset saved before any device survives reboot", preset_saved_before_any_device_survives_reboot);
     run("marker-less presets are recovered", markerless_presets_are_recovered);
     run("now playing settings survive reboot", np_settings_survive_reboot);
+    run("usb hide survives reboot and defaults off", usb_hide_survives_reboot_and_defaults_off);
+    run("usb hide: a bad record reads off and is kept", usb_hide_bad_record_reads_off_and_is_kept);
     run("codec_choice_survives_reboot", codec_choice_survives_reboot);
     run("noted_codecs_held_per_device", noted_codecs_held_per_device);
     run("forget_clears_noted_codecs", forget_clears_noted_codecs);

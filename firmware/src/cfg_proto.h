@@ -53,6 +53,8 @@
 #define PL_CFG_HOST_OP_BACKUP_FIRST 14
 #define PL_CFG_HOST_OP_BACKUP_LAST  20
 #define PL_CFG_HOST_OP_SET_USB_CLASS 27
+// Op 30 (SET_USB_HIDE, bead pico-link-dag6.6) is allowed over BLE and unguarded.
+#define PL_CFG_HOST_OP_SET_USB_HIDE 30
 #define PL_CFG_BLE_DENIED_OP_MASK (0x7Fu << PL_CFG_HOST_OP_BACKUP_FIRST)
 
 #endif // PICO_LINK_CFG_PROTO_H
