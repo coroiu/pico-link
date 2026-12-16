@@ -14,7 +14,14 @@ import type { Unsubscribe } from "../transport/types";
 
 export interface WebUsbSessionManagerOptions extends SessionOptions {
   onSession: (session: Session) => void;
+  /** How long after an unexpected USB drop the page keeps its state and reopens silently. Default 10 s. */
+  reconnectGraceMs?: number;
+  /** Gap between silent reopen attempts that failed inside the grace. Default 500 ms. */
+  reconnectRetryMs?: number;
 }
+
+const DEFAULT_RECONNECT_GRACE_MS = 10_000;
+const DEFAULT_RECONNECT_RETRY_MS = 500;
 
 /**
  * Manages the WebUSB device lifecycle for one page: auto-reopens a
@@ -27,6 +34,15 @@ export class WebUsbSessionManager {
   private readonly options: WebUsbSessionManagerOptions;
   /** Whether the browser's device list is open. The rest of a connect shows as the session phase. */
   readonly choosing: Store<boolean> = createStore<boolean>(false);
+  /**
+   * True from an unexpected USB drop of the open device until a new session is ready again, or the grace runs
+   * out. The dongle detaches on purpose when it hides or shows its audio card, so a short drop is not an unplug.
+   */
+  readonly reconnecting: Store<boolean> = createStore<boolean>(false);
+  private graceTimer: ReturnType<typeof setTimeout> | undefined;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private graceDevice: USBDevice | undefined;
+  private unsubscribeGraceStatus: Unsubscribe | undefined;
   private unwatch: Unsubscribe | undefined;
   private currentSession: Session | undefined;
   private currentTransport: WebUsbTransport | undefined;
@@ -74,6 +90,7 @@ export class WebUsbSessionManager {
         // identity against the currently-open transport's device, since an
         // unrelated device's `disconnect` event must not tear this one down.
         if (this.currentTransport?.underlyingDevice === device) {
+          this.beginGrace(device);
           this.currentTransport.notifyDisconnected();
         }
       },
@@ -117,6 +134,7 @@ export class WebUsbSessionManager {
 
   /** Stops the current session without unwatching (a Bluetooth session took over the page). Serialised with opens. */
   releaseSession(): Promise<void> {
+    this.endGrace();
     const attempt = this.openChain.then(() => this.stopCurrentSession());
     this.openChain = attempt.then(
       () => undefined,
@@ -126,6 +144,7 @@ export class WebUsbSessionManager {
   }
 
   stop(): void {
+    this.endGrace();
     this.unwatch?.();
     this.unwatch = undefined;
     void this.stopCurrentSession();
@@ -153,6 +172,42 @@ export class WebUsbSessionManager {
     return attempt;
   }
 
+  private beginGrace(device: USBDevice): void {
+    this.endGrace();
+    this.graceDevice = device;
+    this.reconnecting.set(true);
+    this.graceTimer = setTimeout(() => this.endGrace(), this.options.reconnectGraceMs ?? DEFAULT_RECONNECT_GRACE_MS);
+  }
+
+  private endGrace(): void {
+    clearTimeout(this.graceTimer);
+    clearTimeout(this.retryTimer);
+    this.graceTimer = undefined;
+    this.retryTimer = undefined;
+    this.graceDevice = undefined;
+    this.unsubscribeGraceStatus?.();
+    this.unsubscribeGraceStatus = undefined;
+    if (this.reconnecting.getSnapshot()) this.reconnecting.set(false);
+  }
+
+  /** After a silent reopen inside the grace: ready ends it, a failed attempt retries until the grace runs out. */
+  private watchGraceSession(session: Session, device: USBDevice): void {
+    this.unsubscribeGraceStatus?.();
+    const check = () => {
+      if (this.graceDevice === undefined || this.currentSession !== session) return;
+      const phase = session.statusStore.getSnapshot().phase;
+      if (phase === "ready") {
+        this.endGrace();
+      } else if (phase === "lost" || phase === "busy-elsewhere") {
+        clearTimeout(this.retryTimer);
+        this.retryTimer = setTimeout(() => {
+          if (this.graceDevice !== undefined) void this.openDevice(device);
+        }, this.options.reconnectRetryMs ?? DEFAULT_RECONNECT_RETRY_MS);
+      }
+    };
+    this.unsubscribeGraceStatus = session.statusStore.subscribe(check);
+  }
+
   private async performOpen(makeTransport: () => WebUsbTransport): Promise<void> {
     await this.stopCurrentSession();
     const transport = makeTransport();
@@ -160,7 +215,13 @@ export class WebUsbSessionManager {
     const session = new Session(transport, this.options);
     this.currentSession = session;
     this.options.onSession(session);
-    await session.start();
+    if (this.graceDevice !== undefined) this.watchGraceSession(session, this.graceDevice);
+    try {
+      await session.start();
+    } catch (err) {
+      // A reopen that throws (the host is still enumerating) retries inside the grace; outside it, as before.
+      if (this.graceDevice === undefined) throw err;
+    }
   }
 
   /** Stops and discards whatever session/transport is currently live, if any. */

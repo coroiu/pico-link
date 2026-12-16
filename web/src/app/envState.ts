@@ -16,6 +16,8 @@ export interface EnvStateInputs {
   everConnected: boolean;
   /** Set after an explicit `requestDevice()` call rejects with the chooser-cancelled error; cleared on the next successful open attempt. */
   chooserCancelled: boolean;
+  /** The cable dropped a moment ago and the page is reopening it silently: keep Home, no unplugged dialog. */
+  reconnecting?: boolean;
 }
 
 /**
@@ -27,6 +29,10 @@ export interface EnvStateInputs {
  */
 export function selectEnvScreen(inputs: EnvStateInputs): EnvScreen {
   if (!inputs.webUsbSupported && !inputs.webBluetoothSupported) return { kind: "nochromium" };
+
+  if (inputs.reconnecting && inputs.everConnected && (inputs.phase === "lost" || inputs.phase === "idle" || inputs.phase === "opening" || inputs.phase === "handshaking")) {
+    return { kind: "home", unplugged: false };
+  }
 
   switch (inputs.phase) {
     case "busy-elsewhere":

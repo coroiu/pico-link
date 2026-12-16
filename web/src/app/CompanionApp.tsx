@@ -37,6 +37,7 @@ import { isPageId, type PageId, type Route } from "./routes";
 import { Shell } from "./Shell";
 import { Gate } from "./Gate";
 import type { ConnectProgress } from "./Gate";
+import { connectProgressNote } from "./Gate";
 import { UnpluggedDialog } from "./UnpluggedDialog";
 import { useBoardLed } from "./useBoardLed";
 import { useRadioActivity } from "./radioActivity";
@@ -92,6 +93,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
   const [bleIssue, setBleIssue] = React.useState<BleIssue | null>(null);
   const [bleProgress, setBleProgress] = React.useState<BleProgress | null>(null);
   const [usbChoosing, setUsbChoosing] = React.useState(false);
+  const [usbReconnecting, setUsbReconnecting] = React.useState(false);
   // The restore flow state outlives sessions (a replug can resume it); the
   // controller is per session, like `LibraryController`.
   const flowStore = React.useMemo(() => createFlowStore(), []);
@@ -242,6 +244,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
     });
     managerRef.current = manager;
     const unsubscribeChoosing = manager.choosing.subscribe(() => setUsbChoosing(manager.choosing.getSnapshot()));
+    const unsubscribeReconnecting = manager.reconnecting.subscribe(() => setUsbReconnecting(manager.reconnecting.getSnapshot()));
     void manager.start();
     // A Bluetooth session reaches here only once ready; a cable session it replaces is released. Auto-open skips while USB holds the page.
     const ble = new BleSessionManager({
@@ -257,6 +260,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
     void ble.start();
     return () => {
       unsubscribeChoosing();
+      unsubscribeReconnecting();
       unsubscribeProgress();
       unsubscribeIssue();
       manager.stop();
@@ -351,6 +355,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
     phase: status.phase,
     everConnected,
     chooserCancelled,
+    reconnecting: usbReconnecting,
   });
 
   // The update wizard: a full-page view (auto-opens on a resume record, an updater-mode board or any mid-flow
@@ -459,6 +464,11 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
               {content}
             </Shell>
             {connected && unplugged ? <UnpluggedDialog /> : null}
+            {connected && usbReconnecting ? (
+              <p className="pl-reconnecting" role="status" data-testid="reconnecting-note">
+                {connectProgressNote({ via: "usb", step: "reconnecting" })}
+              </p>
+            ) : null}
           </div>
         </AppContext.Provider>
       </ToastProvider>
