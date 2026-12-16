@@ -54,6 +54,8 @@ export class BleSessionManager {
   /** Where a connect attempt is, for the connect screen. */
   readonly progress: Store<BleProgress | null> = createStore<BleProgress | null>(null);
 
+  /** Live attempts, one token each: a finishing attempt removes only its own, so it cannot clear another's state. */
+  private readonly attempts = new Set<{ kind: BleProgress }>();
   private readonly options: BleSessionManagerOptions;
   private readonly storage: KeyValueStorage | null;
   private currentSession: Session | undefined;
@@ -82,15 +84,17 @@ export class BleSessionManager {
   async requestDevice(): Promise<void> {
     if (!isWebBluetoothSupported()) return;
     // The chooser must run inside the user gesture; only opening the result goes through the chain.
-    this.progress.set("choosing");
+    const choosing = this.beginAttempt("choosing");
     let device: BluetoothDevice;
+    let connecting: { kind: BleProgress };
     try {
       device = await navigator.bluetooth!.requestDevice({ filters: PL_BLE_FILTERS });
-    } catch (err) {
-      this.progress.set(null);
-      throw err;
+      // Counted before the chooser's token goes, so the screen never drops to idle between the two.
+      connecting = this.beginAttempt("connecting");
+    } finally {
+      this.endAttempt(choosing);
     }
-    await this.enqueueOpen(device);
+    await this.enqueueOpen(device, false, connecting);
   }
 
   /** Stops whatever session this manager holds (USB took over, or the page is unmounting). */
@@ -112,9 +116,9 @@ export class BleSessionManager {
     return this.currentSession;
   }
 
-  private enqueueOpen(device: BluetoothDevice, auto = false): Promise<void> {
+  private enqueueOpen(device: BluetoothDevice, auto = false, token?: { kind: BleProgress }): Promise<void> {
     // Checked when the open actually runs, not when it was queued: USB may have opened in between.
-    const attempt = this.openChain.then(() => (auto && this.options.canAutoOpen?.() === false ? undefined : this.performOpen(device, auto)));
+    const attempt = this.openChain.then(() => (auto && this.options.canAutoOpen?.() === false ? undefined : this.performOpen(device, auto, token)));
     this.openChain = attempt.then(
       () => undefined,
       () => undefined,
@@ -122,13 +126,32 @@ export class BleSessionManager {
     return attempt;
   }
 
-  private async performOpen(device: BluetoothDevice, auto: boolean): Promise<void> {
-    this.progress.set(auto ? "reconnecting" : "connecting");
+  private async performOpen(device: BluetoothDevice, auto: boolean, token?: { kind: BleProgress }): Promise<void> {
+    const attempt = token ?? this.beginAttempt(auto ? "reconnecting" : "connecting");
     try {
       await this.openNow(device, auto);
     } finally {
-      this.progress.set(null);
+      this.endAttempt(attempt);
     }
+  }
+
+  private beginAttempt(kind: BleProgress): { kind: BleProgress } {
+    const token = { kind };
+    this.attempts.add(token);
+    this.publishProgress();
+    return token;
+  }
+
+  private endAttempt(token: { kind: BleProgress }): void {
+    this.attempts.delete(token);
+    this.publishProgress();
+  }
+
+  /** A running connect wins over an open chooser, which wins over a background reopen. */
+  private publishProgress(): void {
+    const kinds = new Set([...this.attempts].map((a) => a.kind));
+    const next: BleProgress | null = kinds.has("connecting") ? "connecting" : kinds.has("choosing") ? "choosing" : kinds.has("reconnecting") ? "reconnecting" : null;
+    if (this.progress.getSnapshot() !== next) this.progress.set(next);
   }
 
   private async openNow(device: BluetoothDevice, auto: boolean): Promise<void> {

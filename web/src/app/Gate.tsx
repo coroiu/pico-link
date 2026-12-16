@@ -16,7 +16,7 @@ export interface ConnectProgress {
 export function connectProgressNote(p: ConnectProgress): string {
   if (p.step === "choosing") return "Pick Pico Link in your browser's list.";
   if (p.step === "reconnecting") return "Reconnecting to the dongle.";
-  return p.via === "ble" ? "Connecting. Accept the pairing request if you get one." : "Opening the dongle.";
+  return p.via === "ble" ? "Connecting. This can take a few seconds. Accept the pairing request if one appears." : "Connecting to the dongle.";
 }
 
 interface GateProps {
@@ -144,7 +144,7 @@ export function Gate({ screen, onConnect, onInstall, version, onConnectBle, bleI
     action = (
       <div className="field-actions pl-gate-actions">
         {usbSupported ? (
-          <button type="button" className="field-btn field-btn--primary pl-btn-big" onClick={onConnect} disabled={progress !== null} aria-busy={progress?.via === "usb"} data-testid="connect-button">
+          <button type="button" className="field-btn field-btn--primary pl-btn-big" onClick={onConnect} disabled={progress !== null && progress.step !== "reconnecting"} aria-busy={progress?.via === "usb"} data-testid="connect-button">
             {progress?.via === "usb" ? <span className="pl-spinner" aria-hidden="true" /> : <Icon name="usb" />}
             Connect
           </button>

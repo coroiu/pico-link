@@ -51,12 +51,18 @@ describe("Gate while connecting", () => {
   });
 
   it.each([
-    [{ via: "ble", step: "connecting" }, "Connecting. Accept the pairing request if you get one."],
+    [{ via: "ble", step: "connecting" }, "Connecting. This can take a few seconds. Accept the pairing request if one appears."],
     [{ via: "ble", step: "reconnecting" }, "Reconnecting to the dongle."],
-    [{ via: "usb", step: "connecting" }, "Opening the dongle."],
+    [{ via: "usb", step: "connecting" }, "Connecting to the dongle."],
   ] as const)("%j says one line", (progress, line) => {
     render(<Gate {...base} progress={progress} />);
     expect(screen.getByTestId("connect-progress")).toHaveTextContent(line);
+  });
+
+  it("reconnecting disables only the Bluetooth button", () => {
+    render(<Gate {...base} progress={{ via: "ble", step: "reconnecting" }} />);
+    expect(screen.getByTestId("connect-button")).toBeEnabled();
+    expect(screen.getByTestId("connect-ble-button")).toBeDisabled();
   });
 
   it("USB press spins the USB button only", () => {
