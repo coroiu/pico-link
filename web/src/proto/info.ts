@@ -233,6 +233,7 @@ export function encodeDeviceInfoForTest(input: DeviceInfoInput): Uint8Array {
       view.setUint8(59, input.usbClass.trial);
       view.setUint8(60, input.usbClass.lastResult);
       if (input.usbModesSupported !== undefined) view.setUint8(61, input.usbModesSupported);
+      else if (wireLen >= INFO_WIRE_LEN_V8) view.setUint8(61, USB_MODES_LEGACY); // a longer reply always carries the byte; absent means both modes
     }
     if (wireLen === INFO_WIRE_LEN_V9) view.setUint8(99, (input.usbHide?.enabled ? 1 : 0) | (input.usbHide?.hidden ? 2 : 0));
     if (wireLen >= INFO_WIRE_LEN_V8) {
