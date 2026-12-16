@@ -16,6 +16,9 @@ export type BleIssue =
   | { kind: "incompatible" }
   | { kind: "failed" };
 
+/** What a Bluetooth connect is doing right now; null when idle. */
+export type BleProgress = "choosing" | "connecting" | "reconnecting";
+
 const BONDED_KEY = "pl-ble-bonded";
 
 /** Minimal storage seam (`localStorage` in the page, a Map in tests). */
@@ -48,6 +51,9 @@ export class BleSessionManager {
   /** The reason the last attempt failed, for the connect screen. */
   readonly issue: Store<BleIssue | null> = createStore<BleIssue | null>(null);
 
+  /** Where a connect attempt is, for the connect screen. */
+  readonly progress: Store<BleProgress | null> = createStore<BleProgress | null>(null);
+
   private readonly options: BleSessionManagerOptions;
   private readonly storage: KeyValueStorage | null;
   private currentSession: Session | undefined;
@@ -76,7 +82,14 @@ export class BleSessionManager {
   async requestDevice(): Promise<void> {
     if (!isWebBluetoothSupported()) return;
     // The chooser must run inside the user gesture; only opening the result goes through the chain.
-    const device = await navigator.bluetooth!.requestDevice({ filters: PL_BLE_FILTERS });
+    this.progress.set("choosing");
+    let device: BluetoothDevice;
+    try {
+      device = await navigator.bluetooth!.requestDevice({ filters: PL_BLE_FILTERS });
+    } catch (err) {
+      this.progress.set(null);
+      throw err;
+    }
     await this.enqueueOpen(device);
   }
 
@@ -110,6 +123,15 @@ export class BleSessionManager {
   }
 
   private async performOpen(device: BluetoothDevice, auto: boolean): Promise<void> {
+    this.progress.set(auto ? "reconnecting" : "connecting");
+    try {
+      await this.openNow(device, auto);
+    } finally {
+      this.progress.set(null);
+    }
+  }
+
+  private async openNow(device: BluetoothDevice, auto: boolean): Promise<void> {
     await this.stopCurrentSession();
     this.issue.set(null);
     const transport = new BleTransport({ device, knownBonded: this.bondedIds().has(device.id) });

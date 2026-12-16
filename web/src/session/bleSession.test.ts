@@ -184,3 +184,44 @@ describe("USB-only gating", () => {
     expect(selectEnvScreen({ ...i, webBluetoothSupported: false }).kind).toBe("nochromium");
   });
 });
+
+describe("BleSessionManager progress", () => {
+  it("goes choosing, connecting, then back to null", async () => {
+    const gatt = dongle();
+    const seen: (string | null)[] = [];
+    stubBluetooth({ requestDevice: async () => gatt.device });
+    const mgr = new BleSessionManager({ onSession: () => {}, storage: memoryStorage(), pollIntervalMs: 5 });
+    mgr.progress.subscribe(() => seen.push(mgr.progress.getSnapshot()));
+    await mgr.requestDevice();
+    expect(seen).toEqual(["choosing", "connecting", null]);
+    await mgr.releaseSession();
+  });
+
+  it("a cancelled chooser clears it", async () => {
+    stubBluetooth({ requestDevice: async () => Promise.reject(new DOMException("x", "NotFoundError")) });
+    const mgr = new BleSessionManager({ onSession: () => {}, storage: memoryStorage(), pollIntervalMs: 5 });
+    await expect(mgr.requestDevice()).rejects.toThrow();
+    expect(mgr.progress.getSnapshot()).toBeNull();
+  });
+
+  it("a failed connect clears it", async () => {
+    const gatt = dongle({ maxFrag: 244, state: 0 });
+    stubBluetooth({ requestDevice: async () => gatt.device });
+    const mgr = new BleSessionManager({ onSession: () => {}, storage: memoryStorage(), pollIntervalMs: 5 });
+    await mgr.requestDevice();
+    expect(mgr.progress.getSnapshot()).toBeNull();
+  });
+
+  it("the automatic reopen is reconnecting", async () => {
+    const gatt = dongle();
+    const storage = memoryStorage();
+    storage.setItem("pl-ble-bonded", JSON.stringify(["fake-dongle"]));
+    stubBluetooth({ getDevices: async () => [gatt.device] });
+    const seen: (string | null)[] = [];
+    const mgr = new BleSessionManager({ onSession: () => {}, storage, pollIntervalMs: 5 });
+    mgr.progress.subscribe(() => seen.push(mgr.progress.getSnapshot()));
+    await mgr.start();
+    expect(seen).toEqual(["reconnecting", null]);
+    await mgr.releaseSession();
+  });
+});
