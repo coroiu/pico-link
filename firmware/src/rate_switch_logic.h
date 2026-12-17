@@ -34,8 +34,12 @@ typedef struct {
     volatile uint32_t same_rate;      // latch/take that named the rate already applied
     volatile uint32_t rejected;       // latch named a rate that is not 48000 / 96000
     volatile uint32_t drops;          // USB packets dropped while switching (bumped by the ISR push path)
-    volatile uint32_t last_gap_ms;    // latch -> re-primed, last switch
+    volatile uint32_t last_gap_ms;    // apply -> re-primed, last switch (= idle + prime)
     volatile uint32_t max_gap_ms;
+    volatile uint32_t last_host_idle_ms; // apply -> first post-switch USB packet (host-owned)
+    volatile uint32_t max_host_idle_ms;
+    volatile uint32_t last_fw_prime_ms;  // first post-switch packet -> primed (firmware side)
+    volatile uint32_t max_fw_prime_ms;
 } pl_rate_sw_t;
 
 static inline bool pl_rate_sw_valid_hz(uint32_t hz) {
@@ -103,12 +107,27 @@ static inline void pl_rate_sw_done(pl_rate_sw_t *st, uint32_t seq, uint32_t hz) 
     st->done_seq = seq;
 }
 
-// A switch completed its re-prime `gap_ms` after the latch.
-static inline void pl_rate_sw_note_gap(pl_rate_sw_t *st, uint32_t gap_ms) {
+// A switch completed its re-prime. The host's alt-0 idle + stream restart is host-owned
+// (about 0.8 s on macOS); only the priming cushion after the first packet is ours.
+// gap_ms is kept as the sum.
+static inline void pl_rate_sw_note_gap(pl_rate_sw_t *st, uint32_t host_idle_ms, uint32_t fw_prime_ms) {
+    const uint32_t gap_ms = host_idle_ms + fw_prime_ms;
     st->last_gap_ms = gap_ms;
+    st->last_host_idle_ms = host_idle_ms;
+    st->last_fw_prime_ms = fw_prime_ms;
     if (gap_ms > st->max_gap_ms) {
         st->max_gap_ms = gap_ms;
     }
+    if (host_idle_ms > st->max_host_idle_ms) {
+        st->max_host_idle_ms = host_idle_ms;
+    }
+    if (fw_prime_ms > st->max_fw_prime_ms) {
+        st->max_fw_prime_ms = fw_prime_ms;
+    }
 }
+
+// Re-prime give-up: the host went away after the switch. Real switches measured 0.8 s on
+// macOS, so this must sit well above that (a slower host must not re-arm an unprimed ring).
+#define PL_A2DP_RATE_REPRIME_TIMEOUT_US 3000000u
 
 #endif
