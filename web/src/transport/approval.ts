@@ -43,7 +43,7 @@ export function decodeApprovalStatus(payload: Uint8Array): ApprovalStatus | null
  * What the pairing dialog shows. `phone`: the phone's own pairing prompt is up. `ask`: paired but not approved, nothing
  * requested. `waiting`: the dongle is holding a request for a person to answer. `dropped`: the dongle closed the link.
  */
-export type PairStage = "connecting" | "phone" | "ask" | "waiting" | "declined" | "timedOut" | "cancelled" | "cooldown" | "full" | "off" | "dropped";
+export type PairStage = "connecting" | "phone" | "ask" | "waiting" | "declined" | "timedOut" | "cancelled" | "cooldown" | "off" | "dropped";
 
 export interface PairView {
   stage: PairStage;
@@ -73,7 +73,7 @@ export function stageOf(status: ApprovalStatus, cancelled: boolean): PairStage |
     case "off":
       return "off";
     case "full":
-      return "full";
+      return "ask"; // wire value 7 is reserved: a full set of phones no longer refuses (the approval replaces the oldest)
   }
 }
 

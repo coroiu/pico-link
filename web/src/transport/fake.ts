@@ -560,10 +560,6 @@ export class FakeTransport implements Transport {
           rejected(OpError.NotReady);
           return;
         }
-        if (phones.phones.length >= 4) {
-          rejected(OpError.StoreFull);
-          return;
-        }
         this.library = { ...this.library, phones: { ...phones, windowOpen: true } };
         bumpRev();
         done();

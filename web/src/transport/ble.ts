@@ -54,14 +54,14 @@ export function isWebBluetoothSupported(): boolean {
 }
 
 /**
- * The dongle is not accepting this phone: no bond, no confirm offered, its "Allow the next phone" window closed, or the slots full.
+ * The dongle is not accepting this phone: no bond, no confirm offered, or its "Allow the next phone" window closed. Four allowed phones never cause this: the approval replaces the one used longest ago.
  * `cooldown`: firmware with phone-initiated pairing (hello bit 7) that has paused new phones after repeated unanswered requests.
  * `oldFirmware`: no bit 7, so the firmware cannot pair from a phone at all.
  */
 export class BleNeedsAllowError extends TransportError {
-  readonly reason: "cooldown" | "oldFirmware" | "full";
-  constructor(reason: "cooldown" | "oldFirmware" | "full") {
-    super(reason === "full" ? "the dongle has no free phone slots" : "the dongle is not accepting new phones");
+  readonly reason: "cooldown" | "oldFirmware";
+  constructor(reason: "cooldown" | "oldFirmware") {
+    super("the dongle is not accepting new phones");
     this.reason = reason;
   }
 }
@@ -235,7 +235,7 @@ export class BleTransport implements Transport {
         return;
       }
       if (!first.bonded && !first.windowOpen && !first.confirmOk && !this.opts.knownBonded) {
-        throw new BleNeedsAllowError(first.slotsFull ? "full" : first.phoneInitiated ? "cooldown" : "oldFirmware");
+        throw new BleNeedsAllowError(first.phoneInitiated ? "cooldown" : "oldFirmware");
       }
 
       // The first access to an encrypted attribute makes the OS pair; it fails while the prompt is up. A new phone on

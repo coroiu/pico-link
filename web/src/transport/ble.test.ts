@@ -157,10 +157,10 @@ describe("BleTransport", () => {
     expect((err as BleNeedsAllowError).reason).toBe("oldFirmware");
   });
 
-  it("reports full slots distinctly", async () => {
+  it("full slots are not reported as a refusal (the approval replaces the oldest phone)", async () => {
     const { transport } = setup({}, helloBytes({ maxFrag: 244, state: 0x04 }));
     const err = await transport.open().catch((e: unknown) => e);
-    expect((err as BleNeedsAllowError).reason).toBe("full");
+    expect((err as BleNeedsAllowError).reason).toBe("oldFirmware");
   });
 
   it("goes ahead when the window is open, even unbonded", async () => {

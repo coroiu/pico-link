@@ -147,8 +147,9 @@ impl super::App {
             self.navigator.wake_top(now);
         }
         if new_gen != 0 {
+            let replaces = self.allowing_replaces_a_phone();
             self.phone_ask_answer.set(None);
-            self.navigator.push(phone_ask::build_phone_ask_screen(new_gen, now, &self.phone_ask_answer));
+            self.navigator.push(phone_ask::build_phone_ask_screen(new_gen, now, &self.phone_ask_answer, replaces));
         }
     }
 
@@ -159,11 +160,12 @@ impl super::App {
             return;
         };
         let now = Instant::from_micros(self.now_us);
+        let replaces = self.allowing_replaces_a_phone();
         let sent = self.answer_phone_request(accept);
         self.navigator.wake_top(now);
         if sent && accept {
             self.phone_allowed_until_us = Some(self.now_us + super::screens::phone_ask::ALLOWED_HOLD.as_micros() as u64);
-            self.navigator.push(super::screens::phone_ask::build_phone_allowed_screen(now));
+            self.navigator.push(super::screens::phone_ask::build_phone_allowed_screen(now, replaces));
         }
     }
 
@@ -190,11 +192,16 @@ impl super::App {
         commands.borrow_mut().push_back(Command::SetPhoneControl { on });
     }
 
-    /// Whether "Allow a phone" can be asked for now: BLE control is built, and a
-    /// slot is free.
+    /// Whether "Allow a phone" can be asked for now: BLE control is built. A full set of
+    /// phones does not stop it: approving the next one replaces the phone used longest ago.
     #[must_use]
     pub fn can_allow_phone(&self) -> bool {
-        self.model.borrow().phones.as_ref().is_some_and(|p| !p.full())
+        self.model.borrow().phones.is_some()
+    }
+
+    /// Whether allowing a new phone now removes one (every phone slot is taken).
+    fn allowing_replaces_a_phone(&self) -> bool {
+        self.model.borrow().phones.as_ref().is_some_and(PhonesState::full)
     }
 }
 
@@ -263,15 +270,29 @@ mod tests {
     }
 
     #[test]
-    fn allow_queues_one_command_and_is_refused_when_full() {
+    fn allow_queues_one_command_and_is_not_refused_when_full() {
         let mut app = booted();
         report(&mut app, false, &[0]);
         assert_eq!(op(&mut app, 28, &[]), (1, 0));
         assert!(matches!(drain(&mut app).as_slice(), [Command::PhoneAllow]));
         report(&mut app, false, &[0, 1, 2, 3]);
-        assert_eq!(op(&mut app, 28, &[]), (2, crate::app::host_op::OpError::StoreFull as u8));
-        assert!(drain(&mut app).is_empty(), "a full store queues nothing");
-        assert!(!app.can_allow_phone());
+        assert_eq!(op(&mut app, 28, &[]), (1, 0), "four phones: not refused, the approval replaces the oldest");
+        assert!(matches!(drain(&mut app).as_slice(), [Command::PhoneAllow]));
+        assert!(app.can_allow_phone());
+    }
+
+    /// Bead `pico-link-l838.22.18`: the Allow modal and the "Phone allowed" flash say a phone
+    /// is removed exactly when every slot is taken.
+    #[test]
+    fn allowing_replaces_a_phone_only_when_every_slot_is_taken() {
+        let mut app = booted();
+        assert!(!app.allowing_replaces_a_phone(), "no BLE control");
+        report(&mut app, false, &[0, 1, 2]);
+        assert!(!app.allowing_replaces_a_phone());
+        report(&mut app, false, &[0, 1, 2, 3]);
+        assert!(app.allowing_replaces_a_phone());
+        report(&mut app, false, &[0, 1, 3]);
+        assert!(!app.allowing_replaces_a_phone(), "a phone was forgotten: a slot is free again");
     }
 
     /// Bead `pico-link-l838.22.4`: op 31 sets and queues once, an unchanged value

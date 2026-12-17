@@ -209,7 +209,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
   // DEV: `?fake=1&fakeEnv=busy|oldfw|unplugged` (see `dev/envScenarios.ts`) reaches the environment states no other fake does.
   const fakeEnv = React.useMemo(() => (import.meta.env.DEV && typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("fakeEnv") : null), []);
 
-  // DEV: `?fake=1&nosession=1&bleGate=confirm|confirmScreen|declined|declinedScreen|closed|oldfw|full|off|offScreen` shows the Bluetooth connect screen in that state.
+  // DEV: `?fake=1&nosession=1&bleGate=confirm|confirmScreen|declined|declinedScreen|closed|oldfw|off|offScreen` shows the Bluetooth connect screen in that state.
   React.useEffect(() => {
     if (!import.meta.env.DEV || !useFake || !ui.noSession) return;
     const gate = new URLSearchParams(window.location.search).get("bleGate");
@@ -217,7 +217,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
       setBleProgress("connecting");
       setBleConfirming({ headless: gate === "confirm" });
     } else if (gate === "declined" || gate === "declinedScreen") setBleIssue({ kind: "declined", headless: gate === "declined" });
-    else if (gate === "closed" || gate === "full") setBleIssue({ kind: "needsAllow", reason: gate === "closed" ? "cooldown" : "full" });
+    else if (gate === "closed") setBleIssue({ kind: "needsAllow", reason: "cooldown" });
     else if (gate === "oldfw") setBleIssue({ kind: "needsAllow", reason: "oldFirmware" });
     else if (gate === "offScreen") setBleIssue({ kind: "phoneControlOff", headless: false });
     else if (gate === "off") setBleIssue({ kind: "phoneControlOff", headless: true });

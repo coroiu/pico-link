@@ -171,11 +171,18 @@ describe("Phones card", () => {
     expect(screen.getByTestId("phone-allow-next")).toHaveTextContent("For 60 seconds, the next phone that pairs gets access without choosing Allow.");
   });
 
-  it("op 28 with four phones paired says the places are full", async () => {
+  it("op 28 with four phones paired opens the window and says the next phone replaces the oldest", async () => {
     const four = { windowOpen: false, pending: false, phones: [0, 1, 2, 3].map((slot) => ({ slot, connected: false, idTail: `00:0${slot}` })) };
     await mount({ phones: four });
+    expect(screen.getByTestId("phone-allow-next-replaces")).toHaveTextContent("With 4 phones allowed, the next phone replaces the one used longest ago.");
     fireEvent.click(screen.getByTestId("phone-allow-next-button"));
-    await waitFor(() => expect(screen.getByTestId("phones-error")).toHaveTextContent("The dongle already has 4 phones paired. Forget one first."));
+    await waitFor(() => expect(screen.getByTestId("phone-allow-next-open")).toHaveTextContent("Pair the phone within 60 seconds."));
+    expect(screen.queryByTestId("phones-error")).toBeNull();
+  });
+
+  it("with fewer than four phones the replace note is absent", async () => {
+    await mount({ phones: { windowOpen: false, pending: false, phones: [0, 1].map((slot) => ({ slot, connected: false, idTail: `00:0${slot}` })) } });
+    expect(screen.queryByTestId("phone-allow-next-replaces")).toBeNull();
   });
 });
 

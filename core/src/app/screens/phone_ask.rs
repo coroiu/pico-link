@@ -26,7 +26,9 @@ use super::super::ScreenId;
 pub(crate) const PHONE_CONTROL_TITLE: &str = "Phone control";
 const HEADLINE: &str = "Allow a new phone?";
 const BODY: &str = "A phone is asking to pair. Allow or Ignore?";
+const BODY_REPLACES: &str = "A phone is asking to pair. Allowing it removes the phone used longest ago.";
 const ALLOWED: &str = "Phone allowed";
+const ALLOWED_REPLACED: &str = "Phone allowed. The phone used longest ago was removed.";
 
 /// How long the held confirm lives on C's side: the countdown's length.
 pub(crate) const ASK_WINDOW: Duration = Duration::from_secs(30);
@@ -42,10 +44,12 @@ fn countdown_words(seconds: u64) -> String {
 /// The modal for request `gen`, first seen at `now`. A (armed) or the joystick press
 /// sets `answer` to `Some(true)` and pops; B sets `Some(false)` and the navigator pops.
 /// `App::handle_input` turns the answer into the command.
-pub(crate) fn build_phone_ask_screen(gen: u8, now: Instant, answer: &Rc<Cell<Option<bool>>>) -> Screen {
+/// `replaces`: every phone slot is taken, so allowing removes the phone used longest ago
+/// (bead `pico-link-l838.22.18`); the body says so before the choice is made.
+pub(crate) fn build_phone_ask_screen(gen: u8, now: Instant, answer: &Rc<Cell<Option<bool>>>, replaces: bool) -> Screen {
     let on_allow = Rc::clone(answer);
     let on_ignore = Rc::clone(answer);
-    let view = ConfirmView::new(HEADLINE, BODY, Verb::Allow, move || {
+    let view = ConfirmView::new(HEADLINE, if replaces { BODY_REPLACES } else { BODY }, Verb::Allow, move || {
         on_allow.set(Some(true));
         Action::PopView
     })
@@ -101,7 +105,7 @@ impl Widget for AllowedView {
 
 /// The flash after Allow, due at `now + ALLOWED_HOLD`. Any press dismisses it and does
 /// nothing else.
-pub(crate) fn build_phone_allowed_screen(now: Instant) -> Screen {
-    let view = AllowedView { message: MessageView::new(ALLOWED), deadline: now + ALLOWED_HOLD };
+pub(crate) fn build_phone_allowed_screen(now: Instant, replaced: bool) -> Screen {
+    let view = AllowedView { message: MessageView::new(if replaced { ALLOWED_REPLACED } else { ALLOWED }), deadline: now + ALLOWED_HOLD };
     Screen::new(PHONE_CONTROL_TITLE, vec![Box::new(view)]).with_id(ScreenId::PhoneAllowed)
 }

@@ -14,7 +14,7 @@ import { BleConnectTimeoutError, BleIncompatibleError, BleNeedsAllowError, BleSe
 /** Why the last Bluetooth connect attempt did not reach a ready session; null when there is nothing to report. */
 export type BleIssue =
   /** No bond and the dongle is not letting new phones in: the user presses the button. */
-  | { kind: "needsAllow"; reason: "cooldown" | "oldFirmware" | "full" }
+  | { kind: "needsAllow"; reason: "cooldown" | "oldFirmware" }
   /** The OS pairing did not complete. */
   | { kind: "security" }
   /** The page waited for the confirm on the dongle and the dongle did not give this phone access (declined, ignored, timed out or cancelled: the page cannot tell which). */

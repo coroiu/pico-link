@@ -77,7 +77,6 @@ export function PhonesCard({ library, info, headless, viaBle, refreshInfo, onPho
       if (outcome.kind === "done") onDone?.();
       else if (outcome.kind === "tryLater") setError(TRY_LATER);
       else if (outcome.kind === "rejected" && outcome.error === OpError.NotReady) setError(P.letInOff);
-      else if (outcome.kind === "rejected" && outcome.error === OpError.StoreFull) setError(P.letInFull);
       else setError(D.failed);
     } catch {
       setError(D.failed);
@@ -175,6 +174,11 @@ export function PhonesCard({ library, info, headless, viaBle, refreshInfo, onPho
           {windowOpen ? (
             <p className="field-hint mt-2" role="status" data-testid="phone-allow-next-open">
               {P.letInOpen}
+            </p>
+          ) : null}
+          {enabled && phones && phones.phones.length >= 4 ? (
+            <p className="field-hint mt-2" data-testid="phone-allow-next-replaces">
+              {P.letInReplaces}
             </p>
           ) : null}
           {!enabled ? (
