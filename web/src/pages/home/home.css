@@ -182,3 +182,10 @@
     border: 1px solid CanvasText;
   }
 }
+
+/* A card title row with a Manage/Change link: the link keeps its 36/44 px tap
+   target, but overhangs the row instead of making it taller than the title,
+   which left a band of empty space above the title. */
+.pl-home-card-head > .pl-home-link {
+  margin-block: -12px;
+}

@@ -20,7 +20,7 @@ const ACTIONS = ["Nothing", "Play / pause", "Next track", "Voice mode on / off",
 export function DongleCard({ led, buttons, onChange }: { led: LedPattern; buttons: ButtonMap | undefined; onChange: () => void }) {
   return (
     <Card data-testid="dongle-home-card" aria-labelledby="home-dongle-title">
-      <div className="flex items-center justify-between gap-3">
+      <div className="pl-home-card-head flex items-center justify-between gap-3">
         <h2 id="home-dongle-title" className="field-card-title">
           On the dongle
         </h2>

@@ -27,7 +27,7 @@ export function SwitchCard({ others, saved, linked, radio, gates, onManage, onPa
 
   return (
     <Card data-testid="switch-card" aria-labelledby="home-switch-title">
-      <div className="flex items-center justify-between gap-3">
+      <div className="pl-home-card-head flex items-center justify-between gap-3">
         <h2 id="home-switch-title" className="field-card-title">
           {linked ? "Switch headphones" : "Saved headphones"}
         </h2>
