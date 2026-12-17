@@ -116,14 +116,17 @@ _Static_assert(EPNUM_AUDIO_OUT == PL_UAC_SPEAKER_EP && EPNUM_MIC_IN == PL_UAC_MI
 #endif
 #define PL_BCD_DEVICE_UAC1 (PL_BCD_DEVICE_UAC2 | 0x0080)
 
-// Bead pico-link-f1rf.4: the Hi-res class (UAC2, one 96 kHz format) sets bit 6.
+// Bead pico-link-f1rf.4/.16.3: "96 kHz offered" sets bit 6 on either class (UAC2+96 is
+// 0x0146 with the mic, as the v0.19/v0.20 Hi-res class was; UAC1+96 is 0x01C6).
 // Windows caches descriptors and the driver choice per VID+PID+bcdDevice, so a
-// host that saw the 48 kHz UAC2 set must not reuse it for the 388 B endpoint.
+// host that saw the 48 kHz set must not reuse it for the 388 B endpoint.
 #define PL_BCD_DEVICE_HIRES (PL_BCD_DEVICE_UAC2 | 0x0040)
+#define PL_BCD_DEVICE_UAC1_HIRES (PL_BCD_DEVICE_UAC1 | 0x0040)
 
 static const tusb_desc_device_t usbd_desc_device_uac2 = PL_DEVICE_DESCRIPTOR(PL_BCD_DEVICE_UAC2);
 #if PL_HIRES_USB
 static const tusb_desc_device_t usbd_desc_device_hires = PL_DEVICE_DESCRIPTOR(PL_BCD_DEVICE_HIRES);
+static const tusb_desc_device_t usbd_desc_device_uac1_hires = PL_DEVICE_DESCRIPTOR(PL_BCD_DEVICE_UAC1_HIRES);
 #endif
 static const tusb_desc_device_t usbd_desc_device_uac1 = PL_DEVICE_DESCRIPTOR(PL_BCD_DEVICE_UAC1);
 
@@ -190,16 +193,12 @@ const uint8_t *tud_descriptor_device_cb(void) {
     if (pl_usb_presence_hidden()) {
         return (const uint8_t *)&usbd_desc_device_hidden;
     }
-    switch (pl_usb_uac_mode()) {
-    case PL_UAC1:
-        return (const uint8_t *)&usbd_desc_device_uac1;
 #if PL_HIRES_USB
-    case PL_UAC2_HIRES:
-        return (const uint8_t *)&usbd_desc_device_hires;
-#endif
-    default:
-        return (const uint8_t *)&usbd_desc_device_uac2;
+    if (pl_usb_hires_offered()) {
+        return (const uint8_t *)(pl_usb_uac_mode() == PL_UAC1 ? &usbd_desc_device_uac1_hires : &usbd_desc_device_hires);
     }
+#endif
+    return (const uint8_t *)(pl_usb_uac_mode() == PL_UAC1 ? &usbd_desc_device_uac1 : &usbd_desc_device_uac2);
 }
 
 //--------------------------------------------------------------------+
@@ -218,6 +217,7 @@ _Static_assert(CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX == 34, "16 kHz mono 16-bit: (16
 #endif
 
 _Static_assert(PL_UAC1_SPEAKER_DESC_LEN == 121, "UAC1 speaker function");
+_Static_assert(PL_UAC1_SPEAKER_DESC_LEN_96 == 124, "UAC1 speaker function, 96 kHz offered");
 
 // The two configurations are the same bytes except for the audio functions:
 // interface numbers, endpoint addresses and every non-audio interface are
@@ -233,6 +233,7 @@ _Static_assert(PL_UAC1_SPEAKER_DESC_LEN == 121, "UAC1 speaker function");
     + TUD_AUDIO_SPEAKER_STEREO_ADAPTIVE_DESC_LEN + PL_USB_MIC_DESC_LEN_UAC2)
 #define USBD_DESC_LEN_UAC1 (PL_USBD_DESC_LEN_COMMON \
     + PL_UAC1_SPEAKER_DESC_LEN + PL_USB_MIC_DESC_LEN_UAC1)
+#define USBD_DESC_LEN_UAC1_96 (USBD_DESC_LEN_UAC1 + 3)
 
 // HID consumer-control report descriptor -- single 16-bit usage field, no
 // report ID (TinyUSB's stock consumer-control template). Covers play/pause
@@ -334,6 +335,25 @@ static const uint8_t usbd_desc_cfg_hires[] = {
 };
 
 _Static_assert(sizeof(usbd_desc_cfg_hires) == USBD_DESC_LEN_UAC2, "Hi-res descriptor length");
+
+// UAC1 with 96 kHz offered (bead pico-link-f1rf.16.3): the UAC1 set with two discrete
+// rates in the Type I format, the CS ISO endpoint's sampling-frequency control bit and
+// the 388 B speaker endpoint. The mic stays 16 kHz.
+static const uint8_t usbd_desc_cfg_uac1_hires[] = {
+    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, STRID_LANGID, USBD_DESC_LEN_UAC1_96, 0x00, USBD_MAX_POWER_MA),
+
+    PL_UAC1_SPEAKER_DESCRIPTOR_96(ITF_NUM_AUDIO_CONTROL, STRID_AUDIO,
+        CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX, CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX,
+        EPNUM_AUDIO_OUT, PL_UAC_EP_OUT_SZ_96K, EPNUM_AUDIO_INT),
+
+    PL_USBD_CFG_COMMON
+
+#if PL_USB_MIC
+    PL_UAC1_MIC_DESCRIPTOR(ITF_NUM_MIC_CONTROL, STRID_MIC, EPNUM_MIC_IN, CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX),
+#endif
+};
+
+_Static_assert(sizeof(usbd_desc_cfg_uac1_hires) == USBD_DESC_LEN_UAC1_96, "UAC1 96 kHz descriptor length");
 #endif
 
 // UAC1: same interfaces and endpoints, UAC1 audio functions (with the AC
@@ -388,16 +408,12 @@ const uint8_t *tud_descriptor_configuration_cb(uint8_t index) {
     if (pl_usb_presence_hidden()) {
         return usbd_desc_cfg_hidden;
     }
-    switch (pl_usb_uac_mode()) {
-    case PL_UAC1:
-        return usbd_desc_cfg_uac1;
 #if PL_HIRES_USB
-    case PL_UAC2_HIRES:
-        return usbd_desc_cfg_hires;
-#endif
-    default:
-        return usbd_desc_cfg_uac2;
+    if (pl_usb_hires_offered()) {
+        return pl_usb_uac_mode() == PL_UAC1 ? usbd_desc_cfg_uac1_hires : usbd_desc_cfg_hires;
     }
+#endif
+    return pl_usb_uac_mode() == PL_UAC1 ? usbd_desc_cfg_uac1 : usbd_desc_cfg_uac2;
 }
 
 //--------------------------------------------------------------------+

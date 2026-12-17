@@ -70,6 +70,48 @@ int main(void) {
         CHECK(out == want);
     }
 
+    // Bead pico-link-f1rf.16.3 (H2): rate answers with the 96 kHz setting.
+    // Speaker GET_CUR follows the live rate; the mic never moves.
+    CHECK(pl_uac1_ep_rate_cur(0x01, 48000u) == 48000u);
+    CHECK(pl_uac1_ep_rate_cur(0x01, 96000u) == 96000u);
+    CHECK(pl_uac1_ep_rate_cur(0x86, 96000u) == 16000u);
+    CHECK(pl_uac1_ep_rate_cur(0x02, 96000u) == 0u);
+    CHECK(pl_uac1_ep_rate(0x01) == 48000u);
+    // SET_CUR parse: the 3-byte shape only, rate decoded little-endian.
+    {
+        const uint8_t r96[3] = {0x00, 0x77, 0x01};
+        const uint8_t r48[3] = {0x80, 0xBB, 0x00};
+        uint32_t hz = 0;
+        CHECK(pl_uac1_ep_freq_parse(0x01, 0x01, 3, r96, &hz) && hz == 96000u);
+        CHECK(pl_uac1_ep_freq_parse(0x01, 0x01, 3, r48, &hz) && hz == 48000u);
+        CHECK(!pl_uac1_ep_freq_parse(0x01, 0x02, 3, r96, &hz));
+        CHECK(!pl_uac1_ep_freq_parse(0x81, 0x01, 3, r96, &hz));
+        CHECK(!pl_uac1_ep_freq_parse(0x01, 0x01, 2, r96, &hz));
+        CHECK(!pl_uac1_ep_freq_set_ok(0x01, 0x01, 3, r96, 48000u)); // 96 not accepted at the 48 kHz-only endpoint
+    }
+    // pl_uac_speaker_rate_set: (offered, uac1, hz)
+    for (int uac1 = 0; uac1 <= 1; uac1++) {
+        CHECK(pl_uac_speaker_rate_set(true, uac1, 48000u) == PL_UAC_RATE_ACCEPT_LATCH);
+        CHECK(pl_uac_speaker_rate_set(true, uac1, 96000u) == PL_UAC_RATE_ACCEPT_LATCH);
+        CHECK(pl_uac_speaker_rate_set(true, uac1, 44100u) == PL_UAC_RATE_STALL);
+        CHECK(pl_uac_speaker_rate_set(true, uac1, 192000u) == PL_UAC_RATE_STALL);
+        CHECK(pl_uac_speaker_rate_set(true, uac1, 0u) == PL_UAC_RATE_STALL);
+        // Not offered: 96 kHz must never reach the ring switch.
+        CHECK(pl_uac_speaker_rate_set(false, uac1, 96000u) != PL_UAC_RATE_ACCEPT_LATCH);
+        CHECK(pl_uac_speaker_rate_set(false, uac1, 48000u) != PL_UAC_RATE_ACCEPT_LATCH);
+    }
+    CHECK(pl_uac_speaker_rate_set(false, true, 48000u) == PL_UAC_RATE_ACCEPT);
+    CHECK(pl_uac_speaker_rate_set(false, true, 96000u) == PL_UAC_RATE_STALL);  // UAC1 today: one rate
+    CHECK(pl_uac_speaker_rate_set(false, true, 44100u) == PL_UAC_RATE_STALL);
+    CHECK(pl_uac_speaker_rate_set(false, false, 44100u) == PL_UAC_RATE_ACCEPT); // UAC2 today: accepts as is
+    CHECK(pl_uac_speaker_rate_set(false, false, 96000u) == PL_UAC_RATE_ACCEPT);
+    // rate_mismatch: sizes say 48 vs 96 kHz.
+    CHECK(!pl_uac_packet_rate_mismatch(192, 48000u) && !pl_uac_packet_rate_mismatch(196, 48000u));
+    CHECK(!pl_uac_packet_rate_mismatch(176, 48000u) && !pl_uac_packet_rate_mismatch(180, 48000u)); // 44.1 kHz stays below
+    CHECK(pl_uac_packet_rate_mismatch(384, 48000u) && pl_uac_packet_rate_mismatch(388, 48000u));
+    CHECK(!pl_uac_packet_rate_mismatch(384, 96000u) && !pl_uac_packet_rate_mismatch(388, 96000u));
+    CHECK(pl_uac_packet_rate_mismatch(192, 96000u) && pl_uac_packet_rate_mismatch(196, 96000u));
+    CHECK(!pl_uac_packet_rate_mismatch(0, 48000u) && !pl_uac_packet_rate_mismatch(0, 96000u));
     printf("OK %d checks\n", g_checks);
     return 0;
 }

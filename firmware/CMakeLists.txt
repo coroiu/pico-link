@@ -1171,13 +1171,13 @@ else()
     message(FATAL_ERROR "PL_USB_UAC_DEFAULT must be UAC2 or UAC1")
 endif()
 message(STATUS "pico-link: USB audio class default for a virgin store: ${PL_USB_UAC_DEFAULT}")
-# Bead pico-link-f1rf.4: the Hi-res USB class (usb_class value 3: UAC2, one
-# 96 kHz / 16-bit / stereo format). Default ON on all boards since v0.19.0
-# (pico-link-rzpk; the 96 -> 48 kHz decimator landed in f1rf.5). OFF is
-# byte-identical to the pre-f1rf.4 firmware (descriptors, TinyUSB buffers,
-# GET_INFO modes = 0x06). ON adds the Hi-res descriptor set, 960 B of TinyUSB
-# .bss, and bit 3 of the GET_INFO usb_modes_supported byte (0x0E).
-option(PL_HIRES_USB "Offer the Hi-res (96 kHz UAC2) USB class, usb_class value 3" ON)
+# Beads pico-link-f1rf.4/.16.3: the 96 kHz USB setting (a toggle, not a class; the class
+# stays UAC1/UAC2). Default ON on all boards. OFF is byte-identical to the pre-f1rf.4
+# firmware (descriptors for both classes, TinyUSB buffers, GET_INFO modes = 0x06).
+# ON adds the 96 kHz descriptor sets (UAC2: 388 B endpoint + two-subrange clock
+# RANGE; UAC1: two-rate Type I format + endpoint frequency control), 960 B of TinyUSB
+# .bss, and the converters/ring switch.
+option(PL_HIRES_USB "Compile the 96 kHz USB setting: both classes can offer 48 kHz + 96 kHz (descriptors, rate answers, ring switch)" ON)
 if(PL_HIRES_USB)
     target_compile_definitions(pico_link PRIVATE PL_HIRES_USB=1)
     # Bead pico-link-f1rf.5: the 96 -> 48 kHz half-band decimator (pl_dsp_rt_decim96_*,

@@ -42,9 +42,9 @@ uint32_t pl_usb_audio_pcm_bytes_total(void);
 // ---- Bead pico-link-f1rf.16.2 (H1): runtime ring-rate switch ----
 // Design .planning/design/2026-12-17-hires-as-setting.md sec 3; pure state in
 // rate_switch_logic.h. H2 (descriptors) routes UAC2 clock SET_CUR and the UAC1
-// sampling-frequency control into pl_usb_audio_host_rate_changed(); today only the
-// UAC2 clock SET_CUR calls it (single-rate classes, so it is always a no-op there),
-// and the debug-remote RATESW command injects a switch through the same entry.
+// sampling-frequency control into pl_usb_audio_host_rate_changed() (bead f1rf.16.3:
+// both are wired, and only when 96 kHz is offered); the debug-remote RATESW command
+// injects a switch through the same entry.
 //
 // Seed with the boot ring rate (main(), right after pl_pcm_set_rate_hz).
 void pl_usb_audio_rate_init(uint32_t applied_hz);
@@ -66,13 +66,14 @@ typedef struct {
     uint32_t drops;       // USB packets dropped while a switch was pending
     uint32_t last_gap_ms; // latch -> re-primed, last switch
     uint32_t max_gap_ms;
+    uint32_t rate_mismatch; // packets whose size says the other rate than the ring (f1rf.16.3)
     bool switching;
 } pl_usb_audio_rate_stats_t;
 void pl_usb_audio_rate_stats(pl_usb_audio_rate_stats_t *out);
 
-// The currently negotiated sample rate (Hz) -- only one is offered for M3
-// (48000), but this reflects whatever the host's clock SET_CUR actually set,
-// which is the honest thing to report rather than the compile-time constant.
+// The currently negotiated sample rate (Hz): 48000 until the host SETs one (UAC2
+// clock or UAC1 endpoint), then whatever it set -- the honest thing to report
+// rather than a compile-time constant.
 uint32_t pl_usb_audio_sample_rate(void);
 
 // Cumulative count of tud_audio_rx_done_pre_read_cb firings -- one per

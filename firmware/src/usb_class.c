@@ -12,17 +12,11 @@
 #include "usb_pump.h"
 
 static pl_uac_mode_t s_uac_mode = PL_UAC2;
+static bool s_hires; // 96 kHz offered this boot (always false without PL_HIRES_USB)
 
-void pl_usb_uac_mode_init(pl_uac_mode_t mode) {
-    // Hi-res only when this image has it: an image without PL_HIRES_USB that is
-    // somehow handed 3 enumerates as plain UAC2 (the persist layer never does).
-    if (mode == PL_UAC1) {
-        s_uac_mode = PL_UAC1;
-    } else if (PL_HIRES_USB && mode == PL_UAC2_HIRES) {
-        s_uac_mode = PL_UAC2_HIRES;
-    } else {
-        s_uac_mode = PL_UAC2;
-    }
+void pl_usb_uac_mode_init(pl_uac_mode_t mode, bool hires) {
+    s_uac_mode = mode == PL_UAC1 ? PL_UAC1 : PL_UAC2;
+    s_hires = PL_HIRES_USB && hires;
 }
 
 uint8_t pl_usb_class_id(void) {
@@ -30,11 +24,11 @@ uint8_t pl_usb_class_id(void) {
 }
 
 bool pl_usb_hires_offered(void) {
-    return PL_HIRES_USB && s_uac_mode == PL_UAC2_HIRES;
+    return s_hires;
 }
 
 uint32_t pl_usb_uac_rate_hz(void) {
-    return s_uac_mode == PL_UAC2_HIRES ? 96000u : 48000u;
+    return 48000u;
 }
 
 pl_uac_mode_t pl_usb_uac_mode(void) {
@@ -42,7 +36,8 @@ pl_uac_mode_t pl_usb_uac_mode(void) {
 }
 
 uint16_t pl_usb_uac_speaker_desc_len(void) {
-    return s_uac_mode == PL_UAC1 ? PL_UAC1_SPEAKER_DESC_LEN : TUD_AUDIO_SPEAKER_STEREO_ADAPTIVE_DESC_LEN;
+    return s_uac_mode == PL_UAC1 ? (s_hires ? PL_UAC1_SPEAKER_DESC_LEN_96 : PL_UAC1_SPEAKER_DESC_LEN)
+                                 : TUD_AUDIO_SPEAKER_STEREO_ADAPTIVE_DESC_LEN;
 }
 
 uint16_t pl_usb_uac_mic_desc_len(void) {

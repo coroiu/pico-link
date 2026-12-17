@@ -50,6 +50,25 @@ UAC1_FUNCTION = bytes.fromhex(
     "090501" "09" "c400" "01" "00" "00"
     "072501" "00" "01" "0100")
 
+# The same function with the 96 kHz setting on (bead pico-link-f1rf.16.3): the Type I
+# format lists 48000 then 96000 (bLength 14, bSamFreqType 2), the CS ISO endpoint
+# declares the sampling-frequency control (bmAttributes bit 0), and the speaker
+# endpoint is 388 B (0x0184). Everything else is the 48 kHz-only bytes above.
+UAC1_FUNCTION_96 = bytes.fromhex(
+    "080b000201010000"
+    "090400000101010004"
+    "092401" "0001" "2b00" "0101"
+    "0c2402" "01" "0101" "00" "02" "0300" "0000"
+    "0d2406" "02" "01" "02" "0300" "0000" "0000" "00"
+    "092403" "03" "0403" "00" "02" "00"
+    "090585" "03" "0200" "01" "00" "00"
+    "090401000001020000"
+    "090401010101020000"
+    "072401" "01" "01" "0100"
+    "0e2402" "01" "02" "02" "10" "02" "80bb00" "007701"
+    "090501" "09" "8401" "01" "00" "00"
+    "072501" "01" "01" "0100")
+
 # The whole UAC1 microphone function
 # (.planning/design/2026-12-14-uac1-mic.md section 2).
 UAC1_MIC_FUNCTION = bytes.fromhex(
@@ -191,8 +210,9 @@ def parse(cfg, dev, uac1, mic, hires=False):
     else:
         assert n_itf == 8 and 0x86 not in eps, n_itf
     if uac1:
-        assert len(UAC1_FUNCTION) == 121
-        check_function(cfg, 9, UAC1_FUNCTION, "speaker")
+        speaker = UAC1_FUNCTION_96 if hires else UAC1_FUNCTION
+        assert len(UAC1_FUNCTION) == 121 and len(UAC1_FUNCTION_96) == 124
+        check_function(cfg, 9, speaker, "speaker")
         if mic:
             assert len(UAC1_MIC_FUNCTION) == 110
             check_function(cfg, iad_offsets[8], UAC1_MIC_FUNCTION, "mic")
@@ -279,29 +299,47 @@ def check_hidden(elf, cfg_presented, iad_offsets, mic):
     return f"hidden: wTotalLength={total} interfaces={n_itf} bcdDevice=0x0300 msos={len(ms)}B funcs={funcs}, tail == UAC1 == UAC2"
 
 
-def check_hires(elf, cfg2, dev2, iad2, mic, eps2):
-    """Hi-res class (bead pico-link-f1rf.4), present only in a PL_HIRES_USB build:
-    the UAC2 set with a 388 B speaker endpoint, bcdDevice | 0x0040, nothing else.
-    Returns a report line, or None when the image has no Hi-res set."""
+def check_hires(elf, cfg2, dev2, iad2, cfg1, dev1, iad1, mic, eps2, eps1):
+    """96 kHz offered (beads pico-link-f1rf.4, .16.3), present only in a PL_HIRES_USB
+    build. UAC2+96: the UAC2 set with a 388 B speaker endpoint, bcdDevice | 0x0040,
+    nothing else (the two rates are the clock RANGE answer). UAC1+96: the UAC1 set
+    with the 124 B speaker function (UAC1_FUNCTION_96), bcdDevice | 0x0040.
+    Returns report lines, or [] when the image has no 96 kHz sets."""
     try:
         cfgh = symbol_bytes(elf, "usbd_desc_cfg_hires")
         devh = symbol_bytes(elf, "usbd_desc_device_hires")
+        cfg1h = symbol_bytes(elf, "usbd_desc_cfg_uac1_hires")
+        dev1h = symbol_bytes(elf, "usbd_desc_device_uac1_hires")
     except AssertionError:
-        return None
+        return []
     itfsh, epsh, iadh, infoh = parse(cfgh, devh, False, mic, hires=True)
-    assert len(cfgh) == len(cfg2), "Hi-res set must have the UAC2 length"
+    assert len(cfgh) == len(cfg2), "UAC2+96 set must have the UAC2 length"
     diff = [i for i, (x, y) in enumerate(zip(cfgh, cfg2)) if x != y]
     # Exactly the speaker endpoint's wMaxPacketSize differs: 196 (c4 00) -> 388 (84 01), nothing else.
-    assert len(diff) == 2 and diff[1] == diff[0] + 1, f"Hi-res differs from UAC2 beyond the endpoint size at {diff}"
+    assert len(diff) == 2 and diff[1] == diff[0] + 1, f"UAC2+96 differs from UAC2 beyond the endpoint size at {diff}"
     assert cfg2[diff[0]:diff[0] + 2] == bytes([0xC4, 0x00]) and cfgh[diff[0]:diff[0] + 2] == bytes([0x84, 0x01]), (diff, cfgh.hex())
-    assert {a: m for a, m in epsh.items() if a != 0x01} == {a: m for a, m in eps2.items() if a != 0x01}, "Hi-res endpoints differ beyond 0x01"
+    assert {a: m for a, m in epsh.items() if a != 0x01} == {a: m for a, m in eps2.items() if a != 0x01}, "UAC2+96 endpoints differ beyond 0x01"
     assert sorted(itfsh) == sorted(itfs_of(cfg2)), "interface/alt set differs"
-    assert devh[:12] == dev2[:12] and devh[14:] == dev2[14:], "Hi-res device descriptor differs beyond bcdDevice"
+    assert devh[:12] == dev2[:12] and devh[14:] == dev2[14:], "UAC2+96 device descriptor differs beyond bcdDevice"
     assert struct.unpack_from("<H", devh, 12)[0] == struct.unpack_from("<H", dev2, 12)[0] | 0x0040
-    assert non_audio_bytes(cfgh, iadh, mic) == non_audio_bytes(cfg2, iad2, mic), "Hi-res non-audio bytes differ"
+    assert non_audio_bytes(cfgh, iadh, mic) == non_audio_bytes(cfg2, iad2, mic), "UAC2+96 non-audio bytes differ"
     total, n_itf, bcd, dpram, iso_bytes = infoh
-    return (f"Hi-res: wTotalLength={total} bcdDevice={bcd:#06x} speaker EP 0x01 = 388 B, DPRAM={dpram}/{DPRAM_EPX} "
-            f"isoBytesPerFrame={iso_bytes}; differs from UAC2 only in the endpoint size, hidden config shared")
+    lines = [f"UAC2+96: wTotalLength={total} bcdDevice={bcd:#06x} speaker EP 0x01 = 388 B, DPRAM={dpram}/{DPRAM_EPX} "
+             f"isoBytesPerFrame={iso_bytes}; differs from UAC2 only in the endpoint size (RANGE is a request answer)"]
+
+    itfs1h, eps1h, iad1h, info1h = parse(cfg1h, dev1h, True, mic, hires=True)
+    assert len(cfg1h) == len(cfg1) + 3, "UAC1+96 set must be UAC1 + 3 bytes"
+    assert cfg1h[:2] == cfg1[:2] and cfg1h[4:9] == cfg1[4:9], "UAC1+96 config header differs beyond wTotalLength"
+    assert cfg1h[9 + len(UAC1_FUNCTION_96):] == cfg1[9 + len(UAC1_FUNCTION):], "UAC1+96 bytes after the speaker function differ"
+    assert sorted(itfs1h) == sorted(itfs_of(cfg1)), "UAC1+96 interface/alt set differs"
+    assert {a: m for a, m in eps1h.items() if a != 0x01} == {a: m for a, m in eps1.items() if a != 0x01}, "UAC1+96 endpoints differ beyond 0x01"
+    assert dev1h[:12] == dev1[:12] and dev1h[14:] == dev1[14:], "UAC1+96 device descriptor differs beyond bcdDevice"
+    assert struct.unpack_from("<H", dev1h, 12)[0] == struct.unpack_from("<H", dev1, 12)[0] | 0x0040
+    assert non_audio_bytes(cfg1h, iad1h, mic) == non_audio_bytes(cfg2, iad2, mic), "UAC1+96 non-audio bytes differ"
+    total, n_itf, bcd, dpram, iso_bytes = info1h
+    lines.append(f"UAC1+96: wTotalLength={total} bcdDevice={bcd:#06x} speaker EP 0x01 = 388 B, DPRAM={dpram}/{DPRAM_EPX} "
+                 f"isoBytesPerFrame={iso_bytes}; Type I format 48000+96000, CS ISO endpoint frequency control")
+    return lines
 
 
 def itfs_of(cfg):
@@ -366,7 +404,7 @@ def main():
         for n in winusb_itfs:
             assert itfs[(n, 0)][0] == 0xFF, f"MS OS 2.0 interface {n} is not vendor class"
 
-    hires_line = check_hires(elf, cfg2, dev2, iad2, mic, eps2)
+    hires_lines = check_hires(elf, cfg2, dev2, iad2, cfg1, dev1, iad1, mic, eps2, eps1)
     hidden = check_hidden(elf, cfg2, iad2, mic)
     assert non_audio_bytes(cfg1, iad1, mic) == non_audio_bytes(cfg2, iad2, mic)
 
@@ -375,8 +413,8 @@ def main():
               f"DPRAM={dpram}/{DPRAM_EPX} isoBytesPerFrame={iso_bytes}")
     print("    UAC2 endpoints: " + " ".join(f"{a:#04x}:{m}" for a, (_, m) in sorted(eps2.items())))
     print("    UAC1 endpoints: " + " ".join(f"{a:#04x}:{m}" for a, (_, m) in sorted(eps1.items())))
-    if hires_line:
-        print("    " + hires_line)
+    for line in hires_lines:
+        print("    " + line)
     print("    " + hidden)
     print(f"    non-audio bytes identical, BOS/MS OS 2.0 ({winusb_itfs}) identical, UAC2 == golden/{os.path.basename(golden_path)}")
 

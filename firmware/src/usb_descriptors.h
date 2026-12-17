@@ -205,7 +205,26 @@ enum {
 // which sits after the AC units and outside the header's wTotalLength.
 #define PL_UAC1_SPEAKER_DESC_LEN (8 + 9 + PL_UAC1_SPEAKER_AC_TOTAL_LEN + 9 + 9 + 9 + 7 + 11 + 9 + 7)
 
+// Bead pico-link-f1rf.16.3 (H2): with the 96 kHz setting on the Type I format lists two
+// discrete rates (48000 first, then 96000: bLength 11 -> 14) and the CS ISO endpoint
+// declares the sampling-frequency control (bmAttributes bit 0), so the host can SET
+// the rate on the endpoint. Both are spliced into the one macro below as argument
+// lists (function-like, so the commas they expand to are not an argument boundary),
+// keeping the 48 kHz bytes literally unchanged.
+#define PL_UAC1_FMT_48K_ONLY(_nB, _nBits) 11, TUSB_DESC_CS_INTERFACE, 0x02, 0x01, 2, _nB, _nBits, 1, 0x80, 0xBB, 0x00
+#define PL_UAC1_FMT_48K_96K(_nB, _nBits) 14, TUSB_DESC_CS_INTERFACE, 0x02, 0x01, 2, _nB, _nBits, 2, 0x80, 0xBB, 0x00, 0x00, 0x77, 0x01
+#define PL_UAC1_CSEP_NO_FREQ_CTRL 7, TUSB_DESC_CS_ENDPOINT, 0x01, 0x00, 0x01, U16_TO_U8S_LE(0x0001)
+#define PL_UAC1_CSEP_FREQ_CTRL 7, TUSB_DESC_CS_ENDPOINT, 0x01, 0x01, 0x01, U16_TO_U8S_LE(0x0001)
+#define PL_UAC1_SPEAKER_DESC_LEN_96 (PL_UAC1_SPEAKER_DESC_LEN + 3)
+
 #define PL_UAC1_SPEAKER_DESCRIPTOR(_itfnum, _stridx, _nBytesPerSample, _nBitsUsedPerSample, _epout, _epoutsize, _epint) \
+    PL_UAC1_SPEAKER_DESCRIPTOR_X(_itfnum, _stridx, _nBytesPerSample, _nBitsUsedPerSample, _epout, _epoutsize, _epint, \
+        PL_UAC1_FMT_48K_ONLY(_nBytesPerSample, _nBitsUsedPerSample), PL_UAC1_CSEP_NO_FREQ_CTRL)
+#define PL_UAC1_SPEAKER_DESCRIPTOR_96(_itfnum, _stridx, _nBytesPerSample, _nBitsUsedPerSample, _epout, _epoutsize, _epint) \
+    PL_UAC1_SPEAKER_DESCRIPTOR_X(_itfnum, _stridx, _nBytesPerSample, _nBitsUsedPerSample, _epout, _epoutsize, _epint, \
+        PL_UAC1_FMT_48K_96K(_nBytesPerSample, _nBitsUsedPerSample), PL_UAC1_CSEP_FREQ_CTRL)
+
+#define PL_UAC1_SPEAKER_DESCRIPTOR_X(_itfnum, _stridx, _nBytesPerSample, _nBitsUsedPerSample, _epout, _epoutsize, _epint, _fmt, _csep) \
     /* IAD: class 1, subclass 1, protocol 0 */\
     8, TUSB_DESC_INTERFACE_ASSOCIATION, _itfnum, 2, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_CONTROL, 0x00, 0x00,\
     /* Standard AC interface, one endpoint (the status interrupt) */\
@@ -226,12 +245,12 @@ enum {
     9, TUSB_DESC_INTERFACE, (uint8_t)((_itfnum) + 1), 1, 1, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, 0x00, 0x00,\
     /* AS general: terminal link, delay 1 frame, PCM */\
     7, TUSB_DESC_CS_INTERFACE, 0x01, UAC2_ENTITY_INPUT_TERMINAL, 1, U16_TO_U8S_LE(0x0001),\
-    /* Type I format: 2 channels, one discrete rate, 48000 */\
-    11, TUSB_DESC_CS_INTERFACE, 0x02, 0x01, 2, _nBytesPerSample, _nBitsUsedPerSample, 1, 0x80, 0xBB, 0x00,\
+    /* Type I format: 2 channels, discrete rates 48000 [then 96000] */\
+    _fmt,\
     /* ISO OUT, adaptive, 9 bytes (bRefresh 0, bSynchAddress 0) */\
     9, TUSB_DESC_ENDPOINT, _epout, (uint8_t)((uint8_t)TUSB_XFER_ISOCHRONOUS | (uint8_t)TUSB_ISO_EP_ATT_ADAPTIVE), U16_TO_U8S_LE(_epoutsize), 1, 0, 0,\
-    /* CS ISO data endpoint: no freq/pitch control, lock delay 1 ms */\
-    7, TUSB_DESC_CS_ENDPOINT, 0x01, 0x00, 0x01, U16_TO_U8S_LE(0x0001)
+    /* CS ISO data endpoint: [sampling-frequency control,] no pitch control, lock delay 1 ms */\
+    _csep
 
 // --- (1c) UAC1 microphone, UAC1 class && PL_USB_MIC -- bead pico-link-a74u ---
 // Same provenance and IAD reasoning as (1b); shape of TinyUSB 0.20.0's

@@ -40,7 +40,9 @@ static uint32_t current_sample_rate;
 // (rate_switch_logic.h). Seeded by pl_usb_audio_rate_init() once main() has set
 // the boot ring rate; until then cur_hz is 0 and every latch is a real change.
 static pl_rate_sw_t s_rate_sw;
-#define N_SAMPLE_RATES 1u
+// Bead pico-link-f1rf.16.3: rate_mismatch diagnostic (see uac_req_logic.h):
+// packets whose size says the other rate than the ring is at.
+static volatile uint32_t s_rate_mismatch;
 
 // +1 for the master channel (channel 0), per UAC2 feature unit convention.
 static int8_t fu_mute[CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX + 1];
@@ -121,13 +123,18 @@ static bool clock_get_request(uint8_t rhport, audio_control_request_t const *req
         }
         if (request->bRequest == AUDIO_CS_REQ_RANGE) {
             s_clk_get_freq_range++;
-            audio_control_range_4_n_t(N_SAMPLE_RATES) range = {.wNumSubRanges = tu_htole16(N_SAMPLE_RATES)};
-            for (uint8_t i = 0; i < N_SAMPLE_RATES; i++) {
-                range.subrange[i].bMin = (int32_t)pl_usb_uac_rate_hz();
-                range.subrange[i].bMax = (int32_t)pl_usb_uac_rate_hz();
+            // One subrange {48000} without the 96 kHz setting (byte for byte what shipped),
+            // two {48000}, {96000} with it (bead pico-link-f1rf.16.3).
+            const uint16_t n = pl_usb_hires_offered() ? 2u : 1u;
+            audio_control_range_4_n_t(2) range = {.wNumSubRanges = tu_htole16(n)};
+            for (uint16_t i = 0; i < n; i++) {
+                const int32_t hz = i == 0 ? (int32_t)pl_usb_uac_rate_hz() : 96000;
+                range.subrange[i].bMin = tu_htole32(hz);
+                range.subrange[i].bMax = tu_htole32(hz);
                 range.subrange[i].bRes = 0;
             }
-            return tud_audio_buffer_and_schedule_control_xfer(rhport, (tusb_control_request_t const *)request, &range, sizeof(range));
+            return tud_audio_buffer_and_schedule_control_xfer(rhport, (tusb_control_request_t const *)request, &range,
+                                                              (uint16_t)(sizeof(uint16_t) + n * sizeof(range.subrange[0])));
         }
     } else if (request->bControlSelector == AUDIO_CS_CTRL_CLK_VALID && request->bRequest == AUDIO_CS_REQ_CUR) {
         s_clk_get_valid++;
@@ -146,16 +153,18 @@ static bool clock_set_request(uint8_t rhport, audio_control_request_t const *req
     if (request->wLength != sizeof(audio_control_cur_4_t)) {
         return false;
     }
-    // Each class offers exactly one rate (48 kHz, or 96 kHz in Hi-res). UAC2
-    // hosts SET the rate they just read from RANGE, so Hi-res STALLs anything
-    // but its one rate (below); the other classes accept the request as is,
-    // matching every upstream example.
+    // With the 96 kHz setting on, 48000 and 96000 are on offer: both are accepted and latched
+    // into the ring-rate switch, anything else STALLs. Without it the class offers 48000 only
+    // and nothing is latched (uac_req_logic.h pl_uac_speaker_rate_set).
     const uint32_t rate = (uint32_t)((audio_control_cur_4_t const *)buf)->bCur;
-    if (pl_usb_is_hires() && rate != pl_usb_uac_rate_hz()) {
-        return false; // Hi-res offers exactly one rate, and the ring is sized for it: STALL anything else
+    const pl_uac_rate_act_t act = pl_uac_speaker_rate_set(pl_usb_hires_offered(), false, rate);
+    if (act == PL_UAC_RATE_STALL) {
+        return false;
     }
     current_sample_rate = rate;
-    (void)pl_usb_audio_host_rate_changed(rate);
+    if (act == PL_UAC_RATE_ACCEPT_LATCH) {
+        (void)pl_usb_audio_host_rate_changed(rate);
+    }
     return true;
 }
 
@@ -281,17 +290,20 @@ bool tud_audio_set_req_entity_cb(uint8_t rhport, tusb_control_request_t const *p
     return false;
 }
 
-// UAC1 puts the sample rate on the streaming endpoint. We declare one rate per
-// endpoint and no control, so a conforming host never asks; answer anyway, with
-// the rate of the endpoint asked about (wIndex low byte). In UAC2 mode both
-// return false, as TinyUSB's weak defaults do.
+// UAC1 puts the sample rate on the streaming endpoint. Without the 96 kHz setting we
+// declare one rate per endpoint and no control, so a conforming host never asks;
+// answer anyway, with the rate of the endpoint asked about (wIndex low byte). With it
+// the speaker endpoint declares the sampling-frequency control and two rates: GET_CUR
+// answers the live rate, SET_CUR accepts 48000/96000 and latches into the ring-rate
+// switch (bead pico-link-f1rf.16.3); the mic stays 16000. In UAC2 mode both return
+// false, as TinyUSB's weak defaults do.
 _Static_assert(PL_UAC_MIC_SAMPLE_RATE == PL_USB_MIC_SAMPLE_RATE, "one mic sample rate");
 bool tud_audio_get_req_ep_cb(uint8_t rhport, tusb_control_request_t const *p_request) {
     if (!pl_usb_is_uac1()) {
         return false;
     }
     pl_usb_class_note_audio_request();
-    uint32_t rate = pl_uac1_ep_rate(TU_U16_LOW(p_request->wIndex));
+    uint32_t rate = pl_uac1_ep_rate_cur(TU_U16_LOW(p_request->wIndex), pl_usb_audio_sample_rate());
     if (rate == 0 || p_request->bRequest != 0x81 || TU_U16_HIGH(p_request->wValue) != 0x01) {
         return false;
     }
@@ -305,8 +317,24 @@ bool tud_audio_set_req_ep_cb(uint8_t rhport, tusb_control_request_t const *p_req
         return false;
     }
     pl_usb_class_note_audio_request();
+    const uint8_t ep = TU_U16_LOW(p_request->wIndex);
+    if (ep == PL_UAC_SPEAKER_EP) {
+        uint32_t rate;
+        if (!pl_uac1_ep_freq_parse(p_request->bRequest, TU_U16_HIGH(p_request->wValue), p_request->wLength, buf, &rate)) {
+            return false;
+        }
+        const pl_uac_rate_act_t act = pl_uac_speaker_rate_set(pl_usb_hires_offered(), true, rate);
+        if (act == PL_UAC_RATE_STALL) {
+            return false;
+        }
+        current_sample_rate = rate;
+        if (act == PL_UAC_RATE_ACCEPT_LATCH) {
+            (void)pl_usb_audio_host_rate_changed(rate);
+        }
+        return true;
+    }
     return pl_uac1_ep_freq_set_ok(p_request->bRequest, TU_U16_HIGH(p_request->wValue), p_request->wLength, buf,
-                                  pl_uac1_ep_rate(TU_U16_LOW(p_request->wIndex)));
+                                  pl_uac1_ep_rate(ep));
 }
 
 bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *p_request) {
@@ -392,8 +420,13 @@ bool tud_audio_rx_done_pre_read_cb(uint8_t rhport, uint16_t n_bytes_received, ui
         // f1rf.16.2: this packet is dropped (pl_usb_audio_task below), and its
         // size means nothing against the ring's rate while that rate moves.
         s_rate_sw.drops++;
-    } else if (n_bytes_received != pl_pcm_bytes_per_ms()) {
-        s_rx_short_packets++;
+    } else {
+        if (n_bytes_received != pl_pcm_bytes_per_ms()) {
+            s_rx_short_packets++;
+        }
+        if (pl_uac_packet_rate_mismatch(n_bytes_received, pl_pcm_rate_hz())) {
+            s_rate_mismatch++;
+        }
     }
     return true;
 }
@@ -488,6 +521,7 @@ void pl_usb_audio_rate_stats(pl_usb_audio_rate_stats_t *out) {
     out->drops = s_rate_sw.drops;
     out->last_gap_ms = s_rate_sw.last_gap_ms;
     out->max_gap_ms = s_rate_sw.max_gap_ms;
+    out->rate_mismatch = s_rate_mismatch;
     out->switching = pl_rate_sw_switching(&s_rate_sw);
 }
 
