@@ -121,6 +121,17 @@ static inline bool pl_cfg_xport_allows(pl_cfg_transport_t t, uint8_t request, ui
     }
 }
 
+// Bead pico-link-l838.22.4: a phone may only turn Phone control Off. Over BLE, op 31
+// (request[1]) with any body other than 0 (request[4]) is refused whatever the
+// current state, so nothing can re-enable it inside the Off drop window. `len` is
+// the request length. USB and the screen are never refused.
+static inline bool pl_cfg_ble_phone_control_refused(pl_cfg_transport_t t, const uint8_t *req, uint16_t len) {
+    if (t != PL_CFG_XPORT_BLE || len < 2 || req[1] != PL_CFG_HOST_OP_SET_PHONE_CONTROL) {
+        return false;
+    }
+    return len < 5 || req[4] != 0;
+}
+
 // GET_INFO's op_mask as seen over `t`: BLE loses the USB-only ops.
 static inline uint32_t pl_cfg_xport_op_mask(pl_cfg_transport_t t, uint32_t mask) {
     return t == PL_CFG_XPORT_BLE ? (mask & ~PL_CFG_BLE_DENIED_OP_MASK) : mask;

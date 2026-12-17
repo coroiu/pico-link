@@ -836,6 +836,8 @@ static void timer_handler(btstack_timer_source_t *ts) {
         }
     }
     uint8_t enable = __atomic_exchange_n(&s_req_enable, 0, __ATOMIC_ACQ_REL);
+    // An On request only ever comes from USB or the screen (op 31 On over BLE is refused
+    // in cfg_router.c); it cancels a pending Off drop below because s_enabled turns true.
     if (enable == 1 && !s_enabled) {
         s_enabled = true;
         pl_ble_cooldown_reset(&s_cooldown);

@@ -585,6 +585,13 @@ pl_cfg_status_t pl_cfg_out_complete(pl_cfg_transport_t transport, uint8_t reques
         (void)pl_mbx_abort_owner(&s_mbx, transport);
         return PL_CFG_ST_USB_ONLY;
     }
+    // Bead pico-link-l838.22.4: a phone can only turn Phone control Off (op 31 On over
+    // BLE is refused, so the Off drop window cannot be cancelled by the phone).
+    if (request == PL_CFG_REQ_HOST_OP && pl_cfg_ble_phone_control_refused(transport, s_mailbox_buf, len)) {
+        pl_log("ble: op 31 On over BLE refused\r\n");
+        (void)pl_mbx_abort_owner(&s_mbx, transport);
+        return PL_CFG_ST_REFUSED;
+    }
 #if PL_BLE_CONTROL
     // Bead pico-link-l838.11: op 27 is allowed over BLE but rate-limited by
     // uptime (usb_class_logic.h) so a phone cannot reboot-loop the dongle.
