@@ -335,7 +335,7 @@ export interface LibraryPhone {
 
 /** The phones tail: the pre-approval window, a request waiting at the dongle, and the bonded phones. */
 export interface LibraryPhones {
-  /** The "Let the next phone in" window is open. */
+  /** The "Allow the next phone" window is open. */
   windowOpen: boolean;
   /** A phone is asking to pair and waits for a person at the dongle. */
   pending: boolean;

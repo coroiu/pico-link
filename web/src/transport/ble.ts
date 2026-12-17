@@ -54,7 +54,7 @@ export function isWebBluetoothSupported(): boolean {
 }
 
 /**
- * The dongle is not accepting this phone: no bond, no confirm offered, its "Let the next phone in" window closed, or the slots full.
+ * The dongle is not accepting this phone: no bond, no confirm offered, its "Allow the next phone" window closed, or the slots full.
  * `cooldown`: firmware with phone-initiated pairing (hello bit 7) that has paused new phones after repeated unanswered requests.
  * `oldFirmware`: no bit 7, so the firmware cannot pair from a phone at all.
  */
@@ -171,7 +171,7 @@ export class BleTransport implements Transport {
   }
 
   /**
-   * Set while the page waits for a person at the dongle to let this phone in (the dongle offered a confirm and the OS
+   * Set while the page waits for a person at the dongle to give this phone access (the dongle offered a confirm and the OS
    * pairing is pending), null otherwise. `headless` picks the words: press the button, or choose Allow on the screen.
    */
   get confirming(): Store<{ headless: boolean } | null> {
@@ -187,7 +187,7 @@ export class BleTransport implements Transport {
     return this.pairingStore;
   }
 
-  /** The dongle's hold for a request is running: asks the dongle to let this phone in (the dialog's "Ask to pair"). No-op while one runs. */
+  /** The dongle's hold for a request is running: asks the dongle to give this phone access (the dialog's "Ask to pair"). No-op while one runs. */
   requestApproval(): Promise<void> {
     return this.enqueue(async () => {
       this.cancelledByPage = false;

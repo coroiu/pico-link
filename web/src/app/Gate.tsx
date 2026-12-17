@@ -46,7 +46,7 @@ export function bleIssueNote(issue: BleIssue): string {
       if (issue.reason === "full") return "The dongle already has 4 phones paired. Forget one first.";
       return issue.reason === "cooldown" ? "The dongle isn't taking new phones right now. Wait a minute or more, then try again." : "This dongle's firmware is too old to pair from a phone. Update it over USB.";
     case "declined":
-      return issue.headless ? "The dongle didn't let this phone in. Try again, and press the dongle's button within 15 seconds." : "The dongle didn't let this phone in. Try again, and choose Allow within 15 seconds.";
+      return issue.headless ? "The dongle didn't give this phone access. Try again, and press the dongle's button within 15 seconds." : "The dongle didn't give this phone access. Try again, and choose Allow within 15 seconds.";
     case "phoneControlOff":
       return issue.headless ? "Phone control is off, so this phone disconnected. Turn it on from a computer over USB." : "Phone control is off, so this phone disconnected. Turn it on in the dongle's Settings or from a computer over USB.";
     case "security":

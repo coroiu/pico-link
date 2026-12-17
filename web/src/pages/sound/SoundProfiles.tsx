@@ -32,7 +32,7 @@ function clonePreset(p: Preset): Preset {
 function describeOutcome(outcome: Exclude<OpOutcome, { kind: "done" }> | Exclude<SaveOutcome, { kind: "queued" }>): string {
   switch (outcome.kind) {
     case "conflict":
-      return "Someone else changed this profile first.";
+      return "This profile was changed elsewhere first.";
     case "editorOpen":
       return "The device's own editor is open. Close it there first.";
     case "timeout":

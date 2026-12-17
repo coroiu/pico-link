@@ -89,7 +89,7 @@ function PhonePairedToaster({ count }: { count: number }) {
 
 /**
  * DEMO: `?phones=2` shows the Phones card with two bonded phones; add `,off` (Phone control Off), `,pending` (a phone is asking to pair),
- * `,window` (the "Let the next phone in" window is open), `,full` (four phones). Absent: firmware without BLE control (no card).
+ * `,window` (the "Allow the next phone" window is open), `,full` (four phones). Absent: firmware without BLE control (no card).
  */
 function demoPhones(raw: string | null): Pick<FakeTransportOptions, "phoneControl" | "phones"> {
   if (raw === null) return {};

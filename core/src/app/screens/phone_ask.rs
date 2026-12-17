@@ -25,7 +25,7 @@ use super::super::ScreenId;
 /// user finds the switch that stops these.
 pub(crate) const PHONE_CONTROL_TITLE: &str = "Phone control";
 const HEADLINE: &str = "Allow a new phone?";
-const BODY: &str = "A phone is asking to pair. Allow lets it in.";
+const BODY: &str = "A phone is asking to pair. Allow or Ignore?";
 const ALLOWED: &str = "Phone allowed";
 
 /// How long the held confirm lives on C's side: the countdown's length.

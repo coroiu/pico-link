@@ -164,21 +164,21 @@ export function PhonesCard({ library, info, headless, viaBle, refreshInfo, onPho
       ) : null}
 
       {showLetIn ? (
-        <div className="mt-4" data-testid="phone-let-in">
+        <div className="mt-4" data-testid="phone-allow-next">
           <div className="flex items-center justify-between gap-3">
             <h4 className="field-card-title">{P.letInLabel}</h4>
-            <Button variant="outline" size="sm" disabled={busy !== null || !enabled || windowOpen} onClick={() => void run("let-in", () => library.allowNextPhone())} data-testid="phone-let-in-button">
+            <Button variant="outline" size="sm" disabled={busy !== null || !enabled || windowOpen} onClick={() => void run("let-in", () => library.allowNextPhone())} data-testid="phone-allow-next-button">
               {P.letInButton}
             </Button>
           </div>
           <p className="field-text mt-2">{headless ? P.letInHelpHeadless : P.letInHelpScreen}</p>
           {windowOpen ? (
-            <p className="field-hint mt-2" role="status" data-testid="phone-let-in-open">
+            <p className="field-hint mt-2" role="status" data-testid="phone-allow-next-open">
               {P.letInOpen}
             </p>
           ) : null}
           {!enabled ? (
-            <p className="field-hint mt-2" data-testid="phone-let-in-off">
+            <p className="field-hint mt-2" data-testid="phone-allow-next-off">
               {P.letInOff}
             </p>
           ) : null}

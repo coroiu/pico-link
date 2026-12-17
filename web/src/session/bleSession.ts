@@ -17,7 +17,7 @@ export type BleIssue =
   | { kind: "needsAllow"; reason: "cooldown" | "oldFirmware" | "full" }
   /** The OS pairing did not complete. */
   | { kind: "security" }
-  /** The page waited for the confirm on the dongle and the dongle did not let this phone in (declined, ignored, timed out or cancelled: the page cannot tell which). */
+  /** The page waited for the confirm on the dongle and the dongle did not give this phone access (declined, ignored, timed out or cancelled: the page cannot tell which). */
   | { kind: "declined"; headless: boolean }
   /** This phone switched Phone control off over Bluetooth, so the link is gone. */
   | { kind: "phoneControlOff"; headless: boolean }
@@ -63,7 +63,7 @@ export class BleSessionManager implements PairingController {
   /** The reason the last attempt failed, for the connect screen. */
   readonly issue: Store<BleIssue | null> = createStore<BleIssue | null>(null);
 
-  /** Set while a connect waits for a person at the dongle to let this phone in; `headless` picks the words. */
+  /** Set while a connect waits for a person at the dongle to give this phone access; `headless` picks the words. */
   readonly confirming: Store<{ headless: boolean } | null> = createStore<{ headless: boolean } | null>(null);
 
   /** The pairing dialog (approval gate firmware): the stage while this phone waits to be approved on the dongle; null otherwise. */
