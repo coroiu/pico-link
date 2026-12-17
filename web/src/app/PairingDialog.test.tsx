@@ -22,9 +22,9 @@ describe("PairingDialog", () => {
   it.each([
     ["connecting", {}, "Connecting to the dongle", null, "Close"],
     ["phone", {}, "Pair on your phone", null, "Close"],
-    ["ask", {}, "The dongle has to let this phone in", "Ask to pair", "Close"],
+    ["ask", {}, "The dongle has to give this phone access", "Ask to pair", "Close"],
     ["waiting", { secondsLeft: 21 }, "Waiting for the dongle", null, "Cancel"],
-    ["declined", {}, "The dongle did not let this phone in", "Ask again", "Close"],
+    ["declined", {}, "The dongle did not give this phone access", "Ask again", "Close"],
     ["timedOut", {}, "Time ran out", "Ask again", "Close"],
     ["cancelled", {}, "Request cancelled", "Ask again", "Close"],
     ["cooldown", { cooldownS: 30 }, "The dongle isn't taking new phones right now", null, "Close"],

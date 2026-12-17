@@ -15,7 +15,7 @@ embeds this file in the release manifest.
 - Phone control, a new setting, on by default. Turning it off stops Bluetooth to phones. Paired phones stay paired.
 - Turn Phone control on or off in Settings on a board with a screen, or on the web Dongle page over USB. A phone can only turn it off.
 - The web Dongle page has a Phones card that lists paired phones. Forget and Forget all phones remove them.
-- Let the next phone in approves the next phone for 60 seconds, without a button press.
+- The Phones card has an Allow the next phone button. For 60 seconds, the next phone that pairs gets access without a button press.
 - After two failed pairing requests, the dongle stops taking new phones for a minute. The wait grows with each further failure, up to 10 minutes.
 - Phone control doesn't work on the custom board yet.
 - A new 96 kHz audio setting works with Standard and Compatible. It is off by default.

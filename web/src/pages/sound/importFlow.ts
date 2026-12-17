@@ -36,7 +36,7 @@ export function canImportCopy(effectCount: number, maxEffects: number): boolean 
 const OP_ERROR_MESSAGES: Partial<Record<OpError, string>> = {
   4: "8 of 8 profiles: delete one first",
   5: "That profile no longer exists.",
-  6: "Someone else changed this profile first. Reload and try again.",
+  6: "This profile was changed elsewhere first. Reload and try again.",
   7: "The device's own editor is open. Close it there first.",
   8: "That name is already used by another profile.",
   9: "That name isn't valid.",

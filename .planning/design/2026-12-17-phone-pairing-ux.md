@@ -217,7 +217,7 @@ blink (an inversion of a symmetric blink is only a phase shift).
 Add a `"phone"` LedPattern and a legend row (`boardLed.ts`, `LightCard.tsx`); show it on
 headless boards only (screen boards have no light):
 
-- `lightPhone`: "Very fast blink: a phone is asking to pair. Press the button to let it in."
+- `lightPhone`: "Very fast blink: a phone is asking to pair. Press the button to give it access."
 
 ## 4. Web
 
@@ -257,7 +257,7 @@ existing spinner.
 | outcome | how the page knows | draft |
 |---|---|---|
 | accepted | startNotifications succeeds, hello bonded=1 | toast: Phone paired. (then the normal app; no extra screen) |
-| declined, timed out, ignored or cancelled | startNotifications fails after a confirm wait (today's `security` path, when the firmware has bit 4) | headless: The dongle didn't let this phone in. Try again, and press its button within 15 seconds. / screen: The dongle didn't let this phone in. Try again, and choose Allow within 15 seconds. |
+| declined, timed out, ignored or cancelled | startNotifications fails after a confirm wait (today's `security` path, when the firmware has bit 4) | headless: The dongle didn't give this phone access. Try again, and press its button within 15 seconds. / screen: The dongle didn't give this phone access. Try again, and choose Allow within 15 seconds. |
 | cooldown | hello: not bonded, `confirmOk` clear, slots free -> `BleNeedsAllowError` reason `cooldown` | The dongle isn't taking new phones right now. Try again in a few minutes. |
 | full | unchanged reason `full` | (existing string, unchanged) |
 | Phone control Off | the dongle is not in the chooser at all | covered by `notInList` (4.1) |
@@ -277,13 +277,13 @@ Phones
 Phone control                              [on ]
 Lets a phone control the dongle over Bluetooth with this page.
 (when Off)  Phones can't find the dongle. Paired phones stay paired.
-(pending)   A phone is asking to connect. Press the button on the dongle to let it in.
+(pending)   A phone is asking to connect. Press the button on the dongle to give it access.
 -------------------------------------------------
 <phone as the library tail names it>       Forget
                                    Forget all phones
 -------------------------------------------------
-Let the next phone in                   [Let in]
-For 60 seconds, the next phone that pairs gets in without a press on the dongle.
+Allow the next phone                   [Allow]
+For 60 seconds, the next phone that pairs gets access without a press on the dongle.
 ```
 
 | id | draft | notes |
@@ -292,12 +292,12 @@ For 60 seconds, the next phone that pairs gets in without a press on the dongle.
 | `toggleLabel` | Phone control | same words as the device row |
 | `toggleHelp` | Lets a phone control the dongle over Bluetooth with this page. | on-state only (rule 8) |
 | `statusOff` | Phones can't find the dongle. Paired phones stay paired. | status line, only while Off |
-| `pendingHeadless` | A phone is asking to connect. Press the button on the dongle to let it in. | GET_INFO byte 101 bit 1, USB only |
+| `pendingHeadless` | A phone is asking to connect. Press the button on the dongle to give it access. | GET_INFO byte 101 bit 1, USB only |
 | `pendingScreen` | A phone is asking to connect. Choose Allow on the dongle's screen. | same |
 | `forget` / `forgetAll` / `empty` | Forget / Forget all phones / No phones paired. | |
-| `letInLabel` | Let the next phone in | replaces the design's "Let a phone in without the button", which is wrong on screen boards |
-| `letInHelp` (headless) | For 60 seconds, the next phone that pairs gets in without a press on the dongle. | |
-| `letInHelp` (screen) | For 60 seconds, the next phone that pairs gets in without choosing Allow. | |
+| `letInLabel` | Allow the next phone | replaces the design's "Let a phone in without the button", which is wrong on screen boards |
+| `letInHelp` (headless) | For 60 seconds, the next phone that pairs gets access without a press on the dongle. | |
+| `letInHelp` (screen) | For 60 seconds, the next phone that pairs gets access without choosing Allow. | |
 | `letInOpen` | Pair the phone within 60 seconds. | status after op 28 succeeds |
 | `letInOff` | Turn on Phone control first. | op 28 refused NotReady while Off; disable the button instead if the page already knows |
 

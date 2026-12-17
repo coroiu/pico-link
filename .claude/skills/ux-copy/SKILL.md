@@ -15,7 +15,7 @@ You've got the facts from code, a bead or a fact note. Don't add facts. Don't ch
 2. One idea per sentence. One fact per changelog bullet. If "and" joins two outcomes, split it.
 3. Say the plain thing. When a literal phrase exists, use it. No metaphor or flourish.
 4. Cut any word that carries nothing. Read it aloud.
-5. Use active voice with a subject. "The board restarts", not "is restarted".
+5. Use active voice when the subject is the product or the reader: "The dongle restarts", "Press the button". When the actor is a person or unknown, use passive voice and don't name anyone: "The button wasn't pressed in time", not "Nobody pressed the button". Never write "someone", "nobody" or "people" to stand in for an actor.
 6. Use the reader's word, not the code's. If a term has to stay, use it everywhere the same way.
 7. Labels are short. Verbs when they act ("Update now"), nouns when they name ("Audio delay"). Sentence case. No cute labels.
 8. Help text for a setting says what it does when on. Don't describe the off state.
@@ -78,7 +78,7 @@ Run on every draft, in order.
 2. Find the subject and verb. No subject: add one.
 3. Search for each avoided pattern. Replace with the rule's positive form.
 4. For each adjective ("reliable", "better"), name the symptom or number, or delete it.
-5. Is there a word the reader wouldn't say aloud? Use the word on the screen or the box.
+5. Use active voice when the subject is the product or the reader: "The dongle restarts", "Press the button". When the actor is a person or unknown, use passive voice and don't name anyone: "The button wasn't pressed in time", not "Nobody pressed the button". Never write "someone", "nobody" or "people" to stand in for an actor.
 6. Do the facts still match the code? If you changed meaning to improve flow, revert.
 7. Is it longer than the original? Only fine if the original was missing a needed fact.
 

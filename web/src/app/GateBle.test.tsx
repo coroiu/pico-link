@@ -30,8 +30,8 @@ describe("bleIssueNote copy", () => {
   it("says what to do, without blame", () => {
     expect(bleIssueNote({ kind: "needsAllow", reason: "cooldown" })).toBe("The dongle isn't taking new phones right now. Wait a minute or more, then try again.");
     expect(bleIssueNote({ kind: "needsAllow", reason: "oldFirmware" })).toBe("This dongle's firmware is too old to pair from a phone. Update it over USB.");
-    expect(bleIssueNote({ kind: "declined", headless: true })).toBe("The dongle didn't let this phone in. Try again, and press the dongle's button within 15 seconds.");
-    expect(bleIssueNote({ kind: "declined", headless: false })).toBe("The dongle didn't let this phone in. Try again, and choose Allow within 15 seconds.");
+    expect(bleIssueNote({ kind: "declined", headless: true })).toBe("The dongle didn't give this phone access. Try again, and press the dongle's button within 15 seconds.");
+    expect(bleIssueNote({ kind: "declined", headless: false })).toBe("The dongle didn't give this phone access. Try again, and choose Allow within 15 seconds.");
     expect(bleIssueNote({ kind: "phoneControlOff", headless: true })).toBe("Phone control is off, so this phone disconnected. Turn it on from a computer over USB.");
     expect(bleIssueNote({ kind: "phoneControlOff", headless: false })).toBe("Phone control is off, so this phone disconnected. Turn it on in the dongle's Settings or from a computer over USB.");
     expect(bleIssueNote({ kind: "needsAllow", reason: "full" })).toBe("The dongle already has 4 phones paired. Forget one first.");

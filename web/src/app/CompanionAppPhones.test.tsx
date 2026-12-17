@@ -21,8 +21,8 @@ describe("the Bluetooth connect screen for phone-initiated pairing (?bleGate= de
   });
 
   it.each([
-    ["declined", "The dongle didn't let this phone in. Try again, and press the dongle's button within 15 seconds."],
-    ["declinedScreen", "The dongle didn't let this phone in. Try again, and choose Allow within 15 seconds."],
+    ["declined", "The dongle didn't give this phone access. Try again, and press the dongle's button within 15 seconds."],
+    ["declinedScreen", "The dongle didn't give this phone access. Try again, and choose Allow within 15 seconds."],
     ["closed", "The dongle isn't taking new phones right now. Wait a minute or more, then try again."],
     ["oldfw", "This dongle's firmware is too old to pair from a phone. Update it over USB."],
     ["full", "The dongle already has 4 phones paired. Forget one first."],

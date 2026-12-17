@@ -80,16 +80,16 @@ describe("Phones card", () => {
     expect(screen.queryByTestId("phones-off-status")).toBeNull();
   });
 
-  it("Off: the status line replaces the help, and Let in is disabled with the reason", async () => {
+  it("Off: the status line replaces the help, and Allow is disabled with the reason", async () => {
     await mount({ phoneControl: { enabled: false, confirmPending: false } });
     expect(screen.getByTestId("phones-off-status")).toHaveTextContent("Phones can't find the dongle. Paired phones stay paired.");
-    expect(screen.getByTestId("phone-let-in-button")).toBeDisabled();
-    expect(screen.getByTestId("phone-let-in-off")).toHaveTextContent("Turn on Phone control first.");
+    expect(screen.getByTestId("phone-allow-next-button")).toBeDisabled();
+    expect(screen.getByTestId("phone-allow-next-off")).toHaveTextContent("Turn on Phone control first.");
   });
 
   it("pending on a headless board names the button; on a screen board it names Allow", async () => {
     await mount({ headless: true, phoneControl: { enabled: true, confirmPending: true } });
-    expect(screen.getByTestId("phones-pending")).toHaveTextContent("A phone is asking to pair. Press the button on the dongle to let it in.");
+    expect(screen.getByTestId("phones-pending")).toHaveTextContent("A phone is asking to pair. Press the button on the dongle to give it access.");
     cleanup();
     await mount({ headless: false, phoneControl: { enabled: true, confirmPending: true } });
     expect(screen.getByTestId("phones-pending")).toHaveTextContent("A phone is asking to pair. Choose Allow on the dongle's screen.");
@@ -157,24 +157,24 @@ describe("Phones card", () => {
     expect(screen.queryByTestId("phone-forget-all")).toBeNull();
   });
 
-  it("Let the next phone in sends op 28 and shows the 60 second status; the help matches the board", async () => {
+  it("Allow the next phone sends op 28 and shows the 60 second status; the help matches the board", async () => {
     await mount({ headless: true });
-    expect(screen.getByTestId("phone-let-in")).toHaveTextContent("Let the next phone in");
-    expect(screen.getByTestId("phone-let-in")).toHaveTextContent("For 60 seconds, the next phone that pairs gets in without a press on the dongle.");
-    fireEvent.click(screen.getByTestId("phone-let-in-button"));
-    await waitFor(() => expect(screen.getByTestId("phone-let-in-open")).toHaveTextContent("Pair the phone within 60 seconds."));
-    expect(screen.getByTestId("phone-let-in-button")).toBeDisabled();
+    expect(screen.getByTestId("phone-allow-next")).toHaveTextContent("Allow the next phone");
+    expect(screen.getByTestId("phone-allow-next")).toHaveTextContent("For 60 seconds, the next phone that pairs gets access without a press on the dongle.");
+    fireEvent.click(screen.getByTestId("phone-allow-next-button"));
+    await waitFor(() => expect(screen.getByTestId("phone-allow-next-open")).toHaveTextContent("Pair the phone within 60 seconds."));
+    expect(screen.getByTestId("phone-allow-next-button")).toBeDisabled();
   });
 
   it("screen board help says 'without choosing Allow'", async () => {
     await mount({ headless: false });
-    expect(screen.getByTestId("phone-let-in")).toHaveTextContent("For 60 seconds, the next phone that pairs gets in without choosing Allow.");
+    expect(screen.getByTestId("phone-allow-next")).toHaveTextContent("For 60 seconds, the next phone that pairs gets access without choosing Allow.");
   });
 
   it("op 28 with four phones paired says the places are full", async () => {
     const four = { windowOpen: false, pending: false, phones: [0, 1, 2, 3].map((slot) => ({ slot, connected: false, idTail: `00:0${slot}` })) };
     await mount({ phones: four });
-    fireEvent.click(screen.getByTestId("phone-let-in-button"));
+    fireEvent.click(screen.getByTestId("phone-allow-next-button"));
     await waitFor(() => expect(screen.getByTestId("phones-error")).toHaveTextContent("The dongle already has 4 phones paired. Forget one first."));
   });
 });
