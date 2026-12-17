@@ -3,13 +3,14 @@ import type { HomeSnapshot } from "../proto/telemetry";
 import { encodeDeviceInfoForTest, INFO_FEATURE_ESP_UPDATER, INFO_FEATURE_HEADLESS, INFO_FEATURE_HW_BUTTON, INFO_FEATURE_VOICE } from "../proto/info";
 import type { DeviceInfoInput, EspInfo, PhoneControlInfo, UsbClassInfo, UsbHideInfo } from "../proto/info";
 import { decodePresetBlob, emptyLibrarySnapshot, encodeLibrarySnapshotForTest, encodePresetBlob } from "../proto/library";
-import type { LibraryDevice, LibraryEffect, LibrarySnapshot, Preset } from "../proto/library";
-import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, HOST_OP_SET_BRIGHTNESS, HOST_OP_SET_BUTTON_MAP, HOST_OP_SET_DEVICE_CODEC, HOST_OP_SET_CUSHION_POLICY, HOST_OP_SET_ABR_FLOOR, HOST_OP_SET_USB_CLASS, HOST_OP_SET_USB_HIDE, HOST_OP_SET_PHONE_CONTROL, CUSHION_OPTIONS, ABR_FLOOR_OPTIONS, HOST_OP_SET_VOICE_MODE, OpError } from "../proto/ops";
+import type { LibraryDevice, LibraryEffect, LibraryPhones, LibrarySnapshot, Preset } from "../proto/library";
+import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, HOST_OP_SET_BRIGHTNESS, HOST_OP_SET_BUTTON_MAP, HOST_OP_SET_DEVICE_CODEC, HOST_OP_SET_CUSHION_POLICY, HOST_OP_SET_ABR_FLOOR, HOST_OP_SET_USB_CLASS, HOST_OP_SET_USB_HIDE, HOST_OP_SET_PHONE_CONTROL, HOST_OP_PHONE_ALLOW, HOST_OP_PHONE_FORGET, PHONE_FORGET_ALL, CUSHION_OPTIONS, ABR_FLOOR_OPTIONS, HOST_OP_SET_VOICE_MODE, OpError } from "../proto/ops";
 import type { OpStatus } from "../proto/ops";
 import { encodeRadioSnapshotForTest } from "../proto/radio";
 import type { ConnectFailureReason, ConnectOutcomeResult, RadioScanEntry, RadioSnapshot } from "../proto/radio";
 import { createStore } from "../session/store";
 import type { Store } from "../session/store";
+import { BleRefusedError } from "./ble";
 import { FakeRadio, RADIO_OP_MASK } from "./fakeRadio";
 import type { FakeRadioScript } from "./fakeRadio";
 import { PL_CFG_REQ_GET_INFO, PL_CFG_REQ_GET_LIBRARY, PL_CFG_REQ_GET_OP_STATUS, PL_CFG_REQ_GET_RADIO, PL_CFG_REQ_GET_TELEMETRY, PL_CFG_REQ_HOST_OP, TransportError } from "./types";
@@ -63,6 +64,11 @@ export interface FakeTransportOptions {
   usbHide?: UsbHideInfo;
   /** Report GET_INFO v11's `phone_control` byte and take `SET_PHONE_CONTROL` (needs `enableLibrary`). Like the firmware, op 31 sets the saved flag and nothing else. */
   phoneControl?: PhoneControlInfo;
+  /**
+   * The library's phones tail (needs `enableLibrary`, and `phoneControl` to carry the setting): the bonded phones, the pre-approval window,
+   * and `pending` for a request waiting at the dongle. Ops 28 and 29 act on it; op 28 is `NotReady` while Phone control is Off.
+   */
+  phones?: LibraryPhones;
   /** The GET_INFO v6 `usb_modes_supported` byte; omitted = a 61-byte reply (legacy: UAC1 + UAC2). */
   usbModesSupported?: number;
   /** Called for each accepted `SET_USB_CLASS`; tests drive `setUsbClassState` themselves. Replaces the in-place play. */
@@ -159,6 +165,7 @@ export class FakeTransport implements Transport {
     this.phoneControl = options.phoneControl ?? null;
     this.esp = options.esp;
     this.library = { cushionPolicy: 1, abrFloor: 1, ...(options.library ?? { ...emptyLibrarySnapshot(1), presetsReady: true }) };
+    if (options.phones) this.library = { ...this.library, phones: options.phones };
     if (options.hwButton && !this.library.buttonMap) this.library = { ...this.library, buttonMap: DEFAULT_BUTTON_MAP };
     this.nextEffectId = 1 + this.library.effects.reduce((max, e) => Math.max(max, e.id), 0);
     this.radio = new FakeRadio(
@@ -313,6 +320,7 @@ export class FakeTransport implements Transport {
       base.phoneControl = this.phoneControl;
       base.v2 = { ...base.v2, opMask: (base.v2.opMask | (1 << HOST_OP_SET_PHONE_CONTROL)) >>> 0 };
     }
+    if (this.library.phones && base.v2) base.v2 = { ...base.v2, opMask: (base.v2.opMask | (1 << HOST_OP_PHONE_ALLOW) | (1 << HOST_OP_PHONE_FORGET)) >>> 0 };
     if (this.options.headless) base.features = (base.features ?? 0) | INFO_FEATURE_HEADLESS;
     if (!this.options.hwButton || !base.v2) return base;
     return { ...base, features: (base.features ?? 0) | INFO_FEATURE_HW_BUTTON, v2: { ...base.v2, opMask: base.v2.opMask | (1 << HOST_OP_SET_BUTTON_MAP) } };
@@ -493,17 +501,57 @@ export class FakeTransport implements Transport {
         done();
         return;
       }
+      case HOST_OP_PHONE_ALLOW: {
+        const phones = this.library.phones;
+        if (!phones) {
+          rejected(OpError.UnknownOp);
+          return;
+        }
+        if (this.phoneControl && !this.phoneControl.enabled) {
+          rejected(OpError.NotReady);
+          return;
+        }
+        if (phones.phones.length >= 4) {
+          rejected(OpError.StoreFull);
+          return;
+        }
+        this.library = { ...this.library, phones: { ...phones, windowOpen: true } };
+        bumpRev();
+        done();
+        return;
+      }
+      case HOST_OP_PHONE_FORGET: {
+        const phones = this.library.phones;
+        if (!phones) {
+          rejected(OpError.UnknownOp);
+          return;
+        }
+        const slot = req[4];
+        if (slot !== PHONE_FORGET_ALL && !phones.phones.some((p) => p.slot === slot)) {
+          rejected(OpError.NotFound);
+          return;
+        }
+        this.library = { ...this.library, phones: { ...phones, phones: slot === PHONE_FORGET_ALL ? [] : phones.phones.filter((p) => p.slot !== slot) } };
+        bumpRev();
+        done();
+        return;
+      }
       case HOST_OP_SET_PHONE_CONTROL: {
         if (!this.phoneControl) {
           rejected(OpError.UnknownOp);
           return;
         }
+        // The firmware refuses On over Bluetooth (a phone can only be linked while it is On): the BLE transport raises REFUSED.
+        if (this.kind === "ble" && req[4] === 1) throw new BleRefusedError("request 0x6 declined for now");
         if (req.length < 5 || (req[4] !== 0 && req[4] !== 1)) {
           rejected(OpError.InvalidRequest);
           return;
         }
         this.phoneControl = { enabled: req[4] === 1, confirmPending: req[4] === 1 && this.phoneControl.confirmPending };
+        if (req[4] === 0 && this.library.phones) this.library = { ...this.library, phones: { ...this.library.phones, windowOpen: false, pending: false } };
         done();
+        // Over Bluetooth the dongle drops the link once it has answered.
+        if (this.kind === "ble" && req[4] === 0) setTimeout(() => this.simulateDisconnect(), 0);
         return;
       }
       case HOST_OP_SET_USB_CLASS: {

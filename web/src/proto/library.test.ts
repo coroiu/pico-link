@@ -90,4 +90,30 @@ describe("encodeLibrarySnapshotForTest / decodeLibrarySnapshot round trip", () =
     const decoded = decodeLibrarySnapshot(encodeLibrarySnapshotForTest(snap));
     expect(decoded).toEqual(snap);
   });
+
+  it("round-trips the phones tail: window, pending bit and the bonded phones", () => {
+    const snap = {
+      ...emptyLibrarySnapshot(3),
+      presetsReady: true,
+      cushionPolicy: 1,
+      abrFloor: 1,
+      buttonMap: { single: 0, double: 0, hold: 0 },
+      phones: { windowOpen: true, pending: true, phones: [{ slot: 0, connected: true, idTail: "AB:CD" }, { slot: 2, connected: false, idTail: "01:FE" }] },
+    };
+    expect(decodeLibrarySnapshot(encodeLibrarySnapshotForTest(snap))).toEqual(snap);
+  });
+
+  it("window_state: bit 0 is the window, bit 1 is a request waiting at the dongle", () => {
+    const base = { ...emptyLibrarySnapshot(1), cushionPolicy: 1, abrFloor: 1 };
+    const bytes = encodeLibrarySnapshotForTest({ ...base, phones: { windowOpen: false, pending: true, phones: [] } });
+    expect(bytes[bytes.length - 2]).toBe(2);
+    expect(decodeLibrarySnapshot(bytes)!.phones).toEqual({ windowOpen: false, pending: true, phones: [] });
+  });
+
+  it("no phones tail (BLE not built) reads as undefined, and a truncated one does not decode half a record", () => {
+    const base = { ...emptyLibrarySnapshot(1), cushionPolicy: 1, abrFloor: 1 };
+    expect(decodeLibrarySnapshot(encodeLibrarySnapshotForTest(base))!.phones).toBeUndefined();
+    const full = encodeLibrarySnapshotForTest({ ...base, phones: { windowOpen: false, pending: false, phones: [{ slot: 1, connected: false, idTail: "00:11" }] } });
+    expect(decodeLibrarySnapshot(full.slice(0, full.length - 2))!.phones).toBeUndefined();
+  });
 });

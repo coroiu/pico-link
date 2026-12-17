@@ -38,6 +38,9 @@
 .pl-led.pl-led--voice {
   animation: pl-led-voice 2s steps(1) infinite;
 }
+.pl-led.pl-led--phone {
+  animation: pl-led-phone 1s steps(1) infinite;
+}
 @keyframes pl-led-slow {
   0% {
     background: var(--field-ok);
@@ -56,6 +59,19 @@
   5% {
     background: var(--field-ok);
     box-shadow: 0 0 8px var(--field-ok);
+  }
+}
+/* Two flashes of 100 ms in a second, as the firmware's phone-asking pattern. */
+@keyframes pl-led-phone {
+  0%,
+  20% {
+    background: var(--field-ok);
+    box-shadow: 0 0 8px var(--field-ok);
+  }
+  10%,
+  30% {
+    background: var(--field-ink-4);
+    box-shadow: none;
   }
 }
 @keyframes pl-led-voice {

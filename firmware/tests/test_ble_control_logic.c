@@ -566,9 +566,10 @@ static void test_pair_decision_table(void) {
     assert(!pl_ble_confirm_ok(true, PL_BLE_PHONE_MAX, false));
     assert(!pl_ble_confirm_ok(true, 0, true));
     assert(PL_BLE_HELLO_CONFIRM_OK == 0x10 && PL_BLE_HELLO_CONFIRM_PENDING == 0x20 && PL_BLE_HELLO_HEADLESS == 0x40);
+    assert(PL_BLE_HELLO_PHONE_INITIATED == 0x80);
     uint8_t h[PL_BLE_HELLO_LEN];
-    pl_ble_hello_encode(h, 23, PL_BLE_HELLO_CONFIRM_OK | PL_BLE_HELLO_HEADLESS, 0, 0);
-    assert(h[3] == 0x50);
+    pl_ble_hello_encode(h, 23, PL_BLE_HELLO_CONFIRM_OK | PL_BLE_HELLO_HEADLESS | PL_BLE_HELLO_PHONE_INITIATED, 0, 0);
+    assert(h[3] == 0xD0);
 }
 
 static void test_cooldown_timeline(void) {

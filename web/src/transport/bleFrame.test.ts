@@ -8,7 +8,16 @@ function dv(bytes: number[]): DataView {
 describe("decodeHello", () => {
   it("reads proto, capped max_frag, state bits, interval and latency", () => {
     const h = decodeHello(dv([1, 0xf4, 0x01, 0b111, 240, 0, 4, 0]));
-    expect(h).toEqual({ proto: 1, maxFrag: 244, bonded: true, windowOpen: true, slotsFull: true, slowed: false, intervalMs: 300, latency: 4 });
+    expect(h).toEqual({ proto: 1, maxFrag: 244, bonded: true, windowOpen: true, slotsFull: true, slowed: false, confirmOk: false, confirmPending: false, headless: false, phoneInitiated: false, intervalMs: 300, latency: 4 });
+  });
+  it("reads bit 7 as phone-initiated pairing firmware", () => {
+    expect(decodeHello(dv([1, 20, 0, 0x80, 0, 0, 0, 0]))).toMatchObject({ phoneInitiated: true, confirmOk: false });
+    expect(decodeHello(dv([1, 20, 0, 0x7f, 0, 0, 0, 0]))!.phoneInitiated).toBe(false);
+  });
+  it("reads the phone-initiated pairing bits 4, 5 and 6", () => {
+    expect(decodeHello(dv([1, 20, 0, 0b0001_0000, 0, 0, 0, 0]))).toMatchObject({ confirmOk: true, confirmPending: false, headless: false, bonded: false });
+    expect(decodeHello(dv([1, 20, 0, 0b0111_0000, 0, 0, 0, 0]))).toMatchObject({ confirmOk: true, confirmPending: true, headless: true });
+    expect(decodeHello(dv([1, 20, 0, 0b0100_0001, 0, 0, 0, 0]))).toMatchObject({ confirmOk: false, headless: true, bonded: true });
   });
   it("is null when short", () => {
     expect(decodeHello(dv([1, 2, 3]))).toBeNull();

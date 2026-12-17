@@ -455,7 +455,7 @@ static void handle_fragment(const uint8_t *f, uint16_t n) {
 // --- ATT callbacks ----------------------------------------------------------------
 
 static uint8_t hello_state(hci_con_handle_t con) {
-    uint8_t st = 0;
+    uint8_t st = PL_BLE_HELLO_PHONE_INITIATED;
     if (link_authorised(con) && PL_BLE_DEV_OPEN == 0) {
         st |= PL_BLE_HELLO_BONDED;
     }

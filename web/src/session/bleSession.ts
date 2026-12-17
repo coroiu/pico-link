@@ -5,14 +5,19 @@ import { Session } from "./session";
 import type { SessionOptions } from "./session";
 import { createStore } from "./store";
 import type { Store } from "./store";
+import type { BleTransportOptions } from "../transport/ble";
 import { BleConnectTimeoutError, BleIncompatibleError, BleNeedsAllowError, BleSecurityError, BleTransport, isWebBluetoothSupported, PL_BLE_FILTERS, withConnectDeadline } from "../transport/ble";
 
 /** Why the last Bluetooth connect attempt did not reach a ready session; null when there is nothing to report. */
 export type BleIssue =
   /** No bond and the dongle is not letting new phones in: the user presses the button. */
-  | { kind: "needsAllow"; reason: "closed" | "full" }
+  | { kind: "needsAllow"; reason: "cooldown" | "oldFirmware" | "full" }
   /** The OS pairing did not complete. */
   | { kind: "security" }
+  /** The page waited for the confirm on the dongle and the dongle did not let this phone in (declined, ignored, timed out or cancelled: the page cannot tell which). */
+  | { kind: "declined"; headless: boolean }
+  /** This phone switched Phone control off over Bluetooth, so the link is gone. */
+  | { kind: "phoneControlOff"; headless: boolean }
   | { kind: "incompatible" }
   | { kind: "failed" };
 
@@ -43,6 +48,8 @@ export interface BleSessionManagerOptions extends SessionOptions {
   storage?: KeyValueStorage | null;
   /** Overall limit on one connect attempt, ms. Default 60 s. */
   connectDeadlineMs?: number;
+  /** Test seam: passed to every `BleTransport` this manager opens (an instant `sleep`, for the confirm retry). */
+  transportOptions?: Pick<BleTransportOptions, "sleep">;
 }
 
 /**
@@ -52,6 +59,12 @@ export interface BleSessionManagerOptions extends SessionOptions {
 export class BleSessionManager {
   /** The reason the last attempt failed, for the connect screen. */
   readonly issue: Store<BleIssue | null> = createStore<BleIssue | null>(null);
+
+  /** Set while a connect waits for a person at the dongle to let this phone in; `headless` picks the words. */
+  readonly confirming: Store<{ headless: boolean } | null> = createStore<{ headless: boolean } | null>(null);
+
+  /** Counts the phones this page paired with after a wait for the dongle (a "Phone paired." toast listens). */
+  readonly paired: Store<number> = createStore(0);
 
   /** Where a connect attempt is, for the connect screen. */
   readonly progress: Store<BleProgress | null> = createStore<BleProgress | null>(null);
@@ -113,6 +126,11 @@ export class BleSessionManager {
     void this.releaseSession();
   }
 
+  /** Tells the connect screen why the link ended (set by a page action, not by a failed connect). */
+  noteIssue(issue: BleIssue): void {
+    this.issue.set(issue);
+  }
+
   /** Test/debug hook. */
   get session(): Session | undefined {
     return this.currentSession;
@@ -159,8 +177,14 @@ export class BleSessionManager {
   private async openNow(device: BluetoothDevice, auto: boolean): Promise<void> {
     await this.stopCurrentSession();
     this.issue.set(null);
-    const transport = new BleTransport({ device, knownBonded: this.bondedIds().has(device.id) });
+    const transport = new BleTransport({ device, knownBonded: this.bondedIds().has(device.id), ...this.options.transportOptions });
     const session = new Session(transport, this.options);
+    let waited = false;
+    const unsubscribeConfirming = transport.confirming.subscribe(() => {
+      const c = transport.confirming.getSnapshot();
+      if (c) waited = true;
+      this.confirming.set(c);
+    });
     try {
       await withConnectDeadline(session.start(), this.options.connectDeadlineMs);
     } catch (err) {
@@ -170,6 +194,9 @@ export class BleSessionManager {
       if (err instanceof BleSecurityError) this.forgetBonded(device.id);
       this.issue.set(issueOf(err));
       return;
+    } finally {
+      unsubscribeConfirming();
+      this.confirming.set(null);
     }
     if (session.statusStore.getSnapshot().phase !== "ready") {
       await session.stop().catch(() => undefined);
@@ -183,6 +210,7 @@ export class BleSessionManager {
       return;
     }
     this.rememberBonded(device.id);
+    if (waited) this.paired.set(this.paired.getSnapshot() + 1);
     this.currentSession = session;
     this.options.onSession(session);
   }
@@ -228,6 +256,7 @@ export class BleSessionManager {
 function issueOf(err: unknown): BleIssue {
   if (err instanceof BleNeedsAllowError) return { kind: "needsAllow", reason: err.reason };
   // A pairing that never finished: the same advice (try again, accept the request). The bond is kept, unlike a refusal.
+  if (err instanceof BleSecurityError && err.afterConfirm) return { kind: "declined", headless: err.afterConfirm.headless };
   if (err instanceof BleSecurityError || err instanceof BleConnectTimeoutError) return { kind: "security" };
   if (err instanceof BleIncompatibleError) return { kind: "incompatible" };
   return { kind: "failed" };

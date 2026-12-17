@@ -1,0 +1,19 @@
+import "@testing-library/jest-dom/vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { LightCard } from "./LightCard";
+
+afterEach(cleanup);
+
+describe("light legend: phone asking to pair", () => {
+  it("a board with phone control lists the two-flash pattern with the button instruction", () => {
+    render(<LightCard hasVoice hasPhone />);
+    expect(screen.getByTestId("light-card")).toHaveTextContent("Two quick flashes: a phone is asking to pair. Press the button to let it in.");
+    expect(document.querySelector('[data-pattern="phone"]')).not.toBeNull();
+  });
+
+  it("a board without it does not", () => {
+    render(<LightCard hasVoice />);
+    expect(screen.getByTestId("light-card")).not.toHaveTextContent("a phone is asking to pair");
+  });
+});

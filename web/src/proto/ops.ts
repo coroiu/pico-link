@@ -39,6 +39,12 @@ export const HOST_OP_SET_CUSHION_POLICY = 25;
 export const HOST_OP_SET_ABR_FLOOR = 26;
 /** USB audio class switch: starts a trial of the class and reboots the dongle (`USB_CLASS_OPTIONS` ids). 28 and up belong to BLE. */
 export const HOST_OP_SET_USB_CLASS = 27;
+/** "Let the next phone in": opens the 60 s window in which the next phone that pairs needs no confirm on the dongle. `NotReady` while Phone control is Off, `StoreFull` at four phones. */
+export const HOST_OP_PHONE_ALLOW = 28;
+/** Forgets one bonded phone by slot, or every phone (`PHONE_FORGET_ALL`). `NotFound` for an empty slot. */
+export const HOST_OP_PHONE_FORGET = 29;
+/** The `PHONE_FORGET` slot value for "every phone". */
+export const PHONE_FORGET_ALL = 0xff;
 /** "Hide USB audio": remove the sound card from the computer while no headphones are connected. Allowed over BLE; never restarts the dongle. */
 export const HOST_OP_SET_USB_HIDE = 30;
 /** "Phone control": On lets phones find and pair with the dongle, Off stops advertising and drops the phone link (bonds are kept). Allowed over BLE, where only Off matters; only a cable turns it back on. */
@@ -188,6 +194,21 @@ export function encodeSetUsbHideRequest(seq: number, on: boolean): Uint8Array {
   const out = new Uint8Array(REQ_HEADER_LEN + 1);
   writeReqHeader(out, HOST_OP_SET_USB_HIDE, seq, 0);
   out[REQ_HEADER_LEN] = on ? 1 : 0;
+  return out;
+}
+
+/** Opens the 60 s window (no body). */
+export function encodePhoneAllowRequest(seq: number): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN);
+  writeReqHeader(out, HOST_OP_PHONE_ALLOW, seq, 0);
+  return out;
+}
+
+/** `slot` is a bonded phone's slot from the library tail; `PHONE_FORGET_ALL` forgets every phone. */
+export function encodePhoneForgetRequest(seq: number, slot: number): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 1);
+  writeReqHeader(out, HOST_OP_PHONE_FORGET, seq, 0);
+  out[REQ_HEADER_LEN] = slot;
   return out;
 }
 

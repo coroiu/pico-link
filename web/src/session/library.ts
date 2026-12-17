@@ -32,6 +32,13 @@ import {
   encodeSetAbrFloorRequest,
   encodeSetUsbClassRequest,
   encodeSetUsbHideRequest,
+  encodeSetPhoneControlRequest,
+  encodePhoneAllowRequest,
+  encodePhoneForgetRequest,
+  HOST_OP_SET_PHONE_CONTROL,
+  HOST_OP_PHONE_ALLOW,
+  HOST_OP_PHONE_FORGET,
+  PHONE_FORGET_ALL,
   encodeSetVoiceModeRequest,
   HOST_OP_SET_VOICE_MODE,
   HOST_OP_SET_DEVICE_CODEC,
@@ -274,6 +281,52 @@ export class LibraryController {
     const outcome = await this.runOp(HOST_OP_SET_USB_HIDE, (seq) => encodeSetUsbHideRequest(seq, on));
     if (outcome.kind === "done") await this.session.refreshInfo();
     return outcome;
+  }
+
+  /** `true` when GET_INFO carries the Phone control byte (info_ver 11) and the firmware takes SET_PHONE_CONTROL: BLE control is built. */
+  phoneControlAvailable(): boolean {
+    return this.session.statusStore.getSnapshot().info?.phoneControl !== undefined && this.opAvailable(HOST_OP_SET_PHONE_CONTROL);
+  }
+
+  /**
+   * Turns Phone control on or off, then re-reads GET_INFO. Over Bluetooth only Off is accepted (On is refused with `tryLater`),
+   * and a successful Off drops this very link, so the caller must expect the session to end.
+   */
+  async setPhoneControl(on: boolean): Promise<OpOutcome> {
+    const outcome = await this.runOp(HOST_OP_SET_PHONE_CONTROL, (seq) => encodeSetPhoneControlRequest(seq, on));
+    // Off over Bluetooth drops this very link as the dongle answers: a re-read would wait for a link that is not coming back.
+    const endsLink = !on && this.session.transport.kind === "ble";
+    if (outcome.kind === "done" && !endsLink) await this.session.refreshInfo();
+    return outcome;
+  }
+
+  /** `true` when the library carries the phones tail and the firmware takes the pre-approval op. */
+  phoneAllowAvailable(): boolean {
+    return this.store.getSnapshot().snapshot?.phones !== undefined && this.opAvailable(HOST_OP_PHONE_ALLOW);
+  }
+
+  /** Opens the 60 s window in which the next phone that pairs needs no confirm on the dongle; refused while Phone control is Off. */
+  async allowNextPhone(): Promise<OpOutcome> {
+    const outcome = await this.runOp(HOST_OP_PHONE_ALLOW, (seq) => encodePhoneAllowRequest(seq));
+    if (outcome.kind === "done") await this.refreshLibrary();
+    return outcome;
+  }
+
+  /** `true` when the firmware takes `PHONE_FORGET`. */
+  phoneForgetAvailable(): boolean {
+    return this.store.getSnapshot().snapshot?.phones !== undefined && this.opAvailable(HOST_OP_PHONE_FORGET);
+  }
+
+  /** Forgets one phone by its slot. Forgetting the phone this page runs on ends this link. */
+  async forgetPhone(slot: number): Promise<OpOutcome> {
+    const outcome = await this.runOp(HOST_OP_PHONE_FORGET, (seq) => encodePhoneForgetRequest(seq, slot));
+    if (outcome.kind === "done") await this.refreshLibrary();
+    return outcome;
+  }
+
+  /** Forgets every phone, this one included when the page is on Bluetooth. */
+  forgetAllPhones(): Promise<OpOutcome> {
+    return this.forgetPhone(PHONE_FORGET_ALL);
   }
 
   /** `true` when the board advertises a configurable hardware button. */

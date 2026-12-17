@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeDeviceInfo, encodeDeviceInfoForTest, INFO_WIRE_LEN, INFO_WIRE_LEN_V8 } from "./info";
+import { decodeDeviceInfo, encodeDeviceInfoForTest, INFO_WIRE_LEN, INFO_WIRE_LEN_V8, opMaskSupports } from "./info";
 
 describe("decodeDeviceInfo / encodeDeviceInfoForTest round-trip", () => {
   it("round-trips a populated GET_INFO reply", () => {
@@ -45,5 +45,26 @@ describe("boardKindFromFeatures", () => {
     expect(m.boardKindFromFeatures(m.INFO_FEATURE_VOICE, "dev")).toBe("other");
     expect(m.boardKindFromFeatures(m.INFO_FEATURE_HEADLESS | m.INFO_FEATURE_VOICE, "v0.18.0")).toBe("pico2w");
     expect(m.boardKindFromFeatures(m.INFO_FEATURE_ESP_UPDATER | m.INFO_FEATURE_VOICE)).toBe("custom");
+  });
+});
+
+describe("op_mask bit 31 (SET_PHONE_CONTROL) reads as a set bit despite the JS sign", () => {
+  it("round-trips a mask with bits 28..31 and answers opMaskSupports for each", () => {
+    const opMask = ((1 << 28) | (1 << 29) | (1 << 31) | 0x7e) >>> 0;
+    const input = {
+      infoVer: 11, importProto: 1, statusVer: 1, telemetryProto: 1, telemetryPageMask: 1, version: "dev",
+      v2: { libProto: 2, opProto: 1, mailboxLen: 1024, opMask, libraryMaxLen: 1061 },
+      features: 0,
+      usbClass: { active: 2, committed: 2, trial: 0, lastResult: 0 },
+      usbModesSupported: 6,
+      usbHide: { enabled: false, hidden: false },
+      ble: { transport: 0, bleProto: 1, phoneMax: 4 },
+      phoneControl: { enabled: true, confirmPending: false },
+    };
+    const decoded = decodeDeviceInfo(encodeDeviceInfoForTest(input))!;
+    expect(decoded.v2!.opMask >>> 0).toBe(opMask);
+    for (const op of [28, 29, 31]) expect(opMaskSupports(decoded.v2!.opMask, op)).toBe(true);
+    expect(opMaskSupports(decoded.v2!.opMask, 30)).toBe(false);
+    expect(decoded.phoneControl).toEqual({ enabled: true, confirmPending: false });
   });
 });

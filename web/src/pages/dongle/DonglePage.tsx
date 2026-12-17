@@ -5,7 +5,7 @@ import "./dongle.css";
 
 /** Dongle: "the board itself". */
 export function DonglePage() {
-  const { backup, library, text, navigate, boardCtx, manifest, session, info, controllerDown, headless, board, led, esp, webUsb, usbMode, openWizard, loadFirmwareFile, refreshManifest } = useApp();
+  const { backup, library, text, navigate, boardCtx, manifest, session, info, controllerDown, headless, board, led, esp, webUsb, usbMode, openWizard, loadFirmwareFile, refreshManifest, notePhoneControlOff } = useApp();
 
   const refreshInfo = React.useCallback(() => session.refreshInfo(), [session]);
 
@@ -32,6 +32,8 @@ export function DonglePage() {
       info={info}
       refreshInfo={refreshInfo}
       usbMode={usbMode}
+      viaBle={session.transport.kind === "ble"}
+      onPhoneControlOff={notePhoneControlOff}
       onOpenWizard={(from) => openWizard(from)}
       onFile={loadFirmwareFile}
     />

@@ -20,6 +20,8 @@ import { SoftwareCard } from "./SoftwareCard";
 import { SOFTWARE_COPY as S } from "./softwareCopy";
 import type { DeviceInfo } from "../../proto/info";
 import { ControllerCard } from "./ControllerCard";
+import { PhonesCard } from "./PhonesCard";
+import { PHONES_COPY as P } from "./phonesCopy";
 import type { EspController } from "../../session/espController";
 import { isWebUsbSupported } from "../../transport/webusb";
 import { Button } from "../../components/ui/button";
@@ -51,6 +53,10 @@ interface SettingsTabProps {
   onOpenWizard?: (from: "settings" | "banner") => void;
   /** The USB audio switch; without it the card is not shown. */
   usbMode?: UsbModeController;
+  /** This page is on a Bluetooth link (the Phones card can only turn Phone control off, and that ends the link). */
+  viaBle?: boolean;
+  /** Called when this phone turned Phone control off: the link is about to end. */
+  onPhoneControlOff?: (headless: boolean) => void;
   /** A .uf2 chosen in Advanced: handed to the wizard, which opens on it. */
   onFile?: (file: File) => void;
 }
@@ -138,8 +144,14 @@ export function SettingsTab(props: SettingsTabProps) {
           <h2 className="field field-section mt-7 mb-3">{D.buttonSection}</h2>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <ButtonCard library={library} map={snap.buttonMap} hasVoice={library.voiceBoard()} />
-            <LightCard hasVoice={library.voiceBoard()} />
+            <LightCard hasVoice={library.voiceBoard()} hasPhone={(headless ?? false) && props.info?.phoneControl !== undefined} />
           </div>
+        </>
+      ) : null}
+      {props.info?.phoneControl && library.phoneControlAvailable() ? (
+        <>
+          <h2 className="field field-section mt-7 mb-3">{P.section}</h2>
+          <PhonesCard library={library} info={props.info} headless={headless ?? false} viaBle={props.viaBle ?? false} refreshInfo={props.refreshInfo} onPhoneControlOff={props.onPhoneControlOff} />
         </>
       ) : null}
       <AudioSection library={library} cushion={snap?.cushionPolicy} floor={snap?.abrFloor} usbMode={props.usbMode} info={props.info} />

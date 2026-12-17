@@ -40,6 +40,14 @@ export const HELLO_STATE_WINDOW_OPEN = 0x02;
 export const HELLO_STATE_SLOTS_FULL = 0x04;
 /** Firmware `PL_BLE_HELLO_SLOWED`: the link is on the slow interval used while audio streams. */
 export const HELLO_STATE_SLOWED = 0x08;
+/** Firmware `PL_BLE_HELLO_CONFIRM_OK`: a new phone can pair now, confirmed by a press or a choice on the dongle. */
+export const HELLO_STATE_CONFIRM_OK = 0x10;
+/** Firmware `PL_BLE_HELLO_CONFIRM_PENDING`: this link is waiting for that confirm. */
+export const HELLO_STATE_CONFIRM_PENDING = 0x20;
+/** Firmware `PL_BLE_HELLO_HEADLESS`: the confirm is a button press (else a choice on the screen). */
+export const HELLO_STATE_HEADLESS = 0x40;
+/** Firmware `PL_BLE_HELLO_PHONE_INITIATED`: always set by firmware with phone-initiated pairing, so a clear `confirmOk` there means cooldown. */
+export const HELLO_STATE_PHONE_INITIATED = 0x80;
 
 export interface Hello {
   proto: number;
@@ -53,6 +61,14 @@ export interface Hello {
   slotsFull: boolean;
   /** The link is slowed for audio: the page answers slowly while music plays. */
   slowed: boolean;
+  /** A new phone can pair now with a confirm on the dongle (firmware with phone-initiated pairing; clear on older firmware and during the dongle's cooldown). */
+  confirmOk: boolean;
+  /** This link is waiting for that confirm. */
+  confirmPending: boolean;
+  /** The dongle has no screen: the confirm is a press of its button. */
+  headless: boolean;
+  /** The firmware knows phone-initiated pairing (hello bit 7). Clear: older firmware. */
+  phoneInitiated: boolean;
   /** Connection interval in ms, 0 when the firmware does not know. */
   intervalMs: number;
   latency: number;
@@ -69,6 +85,10 @@ export function decodeHello(view: DataView): Hello | null {
     windowOpen: (state & HELLO_STATE_WINDOW_OPEN) !== 0,
     slotsFull: (state & HELLO_STATE_SLOTS_FULL) !== 0,
     slowed: (state & HELLO_STATE_SLOWED) !== 0,
+    confirmOk: (state & HELLO_STATE_CONFIRM_OK) !== 0,
+    confirmPending: (state & HELLO_STATE_CONFIRM_PENDING) !== 0,
+    headless: (state & HELLO_STATE_HEADLESS) !== 0,
+    phoneInitiated: (state & HELLO_STATE_PHONE_INITIATED) !== 0,
     intervalMs: view.getUint16(4, true) * 1.25,
     latency: view.getUint8(6),
   };
