@@ -22,8 +22,8 @@ A rewrite that changes a string must re-measure it.
 - **Settings row** "Phone control" On/Off directly under "Hide USB audio", above
   "Debug". Toggles in place, **no confirm either way** (reversible on the spot); Y opens
   a 3-block info page.
-- **Pico 2 W light**: PhoneAsking = two 100 ms flashes per second on a dark LED
-  (100 on, 100 off, 100 on, 700 off). Outranks every other base pattern. Accept cue:
+- **Pico 2 W light**: PhoneAsking = a continuous 8 Hz even blink (62.5 ms on, 62.5 ms off) for the whole
+  hold (bead l838.22.12, replaces the two-flash pattern). Outranks every other base pattern. Accept cue:
   **Ack Hold** (300 ms), not Ack Single. Timeout: Reject (3 x 80 ms, unchanged).
 - **Web**: a new connect step "confirming" with a headless and a screen variant, one
   decline message (the page cannot tell Ignore from timeout from cancel), a cooldown
@@ -172,17 +172,17 @@ no fades or brightness levels. One colour (green). The one button is BOOTSEL
 ### 3.1 PhoneAsking base pattern
 
 ```
-period 1000 ms:  on 0-100 | off 100-200 | on 200-300 | off 300-1000
+period 125 ms:  on 0-62.5 | off 62.5-125   (8 Hz, 50% duty, continuous while held)
 ```
 
 ```c
 if (base == PL_LED_BASE_PHONE_ASKING) {
-    const uint64_t t = now_us % 1000000u;
-    return t < 100000u || (t >= 200000u && t < 300000u);
+    return now_us % 125000u < 62500u;
 }
 ```
 
-Distinct from every existing pattern by both duty and rhythm:
+Bead l838.22.12 (Andreas): the original two-flash pattern was easy to miss; a continuous
+fast blink for the whole hold is clearly different from the other states.
 
 | pattern | looks like | duty |
 |---|---|---|
@@ -191,17 +191,16 @@ Distinct from every existing pattern by both duty and rhythm:
 | Voice | on, two 100 ms dips every 2 s | 90% |
 | Disconnected | 1 Hz even blink | 50% |
 | Pairing headphones | 4 Hz even blink | 50% |
-| **Phone asking** | **dark, double flash every 1 s** | **20%** |
+| **Phone asking** | **8 Hz even blink, continuous** | **50%** |
 | Reject cue | 3 x 80 ms, once | - |
 
-The only pattern built from a *pair* of short events besides this one is Voice, and Voice
-is mostly lit with dark dips; this is mostly dark with lit flashes. A heartbeat-like
-double flash reads as "attention, something is waiting", and the dark gaps keep it from
-being mistaken for the Pairing strobe.
+Only the rate separates it from Pairing (twice as fast, reads as a buzz). On accept the
+base drops to the normal pattern at once, so the Ack cue shows over that, not over the
+blink (an inversion of a symmetric blink is only a phase shift).
 
 - **Priority**: PhoneAsking outranks every base (Voice, Pairing, link states). It is
   short (<= 15 s) and the only one that wants an action.
-- **Bus cost**: 4 writes/s for at most 15 s, half the Pairing strobe's 8/s.
+- **Bus cost**: 16 writes/s for the hold (30 s), twice the Pairing strobe's 8/s.
 
 ### 3.2 Cues around it
 
@@ -218,7 +217,7 @@ being mistaken for the Pairing strobe.
 Add a `"phone"` LedPattern and a legend row (`boardLed.ts`, `LightCard.tsx`); show it on
 headless boards only (screen boards have no light):
 
-- `lightPhone`: "Two quick flashes: a phone is asking to connect. Press the button to let it in."
+- `lightPhone`: "Very fast blink: a phone is asking to pair. Press the button to let it in."
 
 ## 4. Web
 

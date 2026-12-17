@@ -8,7 +8,7 @@ afterEach(cleanup);
 describe("light legend: phone asking to pair", () => {
   it("a board with phone control lists the two-flash pattern with the button instruction", () => {
     render(<LightCard hasVoice hasPhone />);
-    expect(screen.getByTestId("light-card")).toHaveTextContent("Two quick flashes: a phone is asking to pair. Press the button to let it in.");
+    expect(screen.getByTestId("light-card")).toHaveTextContent("Very fast blink: a phone is asking to pair. Press the button to let it in.");
     expect(document.querySelector('[data-pattern="phone"]')).not.toBeNull();
   });
 
