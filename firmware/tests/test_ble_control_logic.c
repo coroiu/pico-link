@@ -869,10 +869,14 @@ static void test_unapproved_gate_and_bond_cleanup(void) {
     assert(pl_ble_approval_state(true, true, false, false, false, PL_BLE_OUT_NONE) == PL_BLE_APR_APPROVED && cd.fails == 0);
 
     // PAIRING_COMPLETE: the bond stays unless the pairing was refused at its start.
-    assert(pl_ble_pairing_complete_verdict(false, false) == PL_BLE_BOND_NONE);
-    assert(pl_ble_pairing_complete_verdict(false, true) == PL_BLE_BOND_NONE);
-    assert(pl_ble_pairing_complete_verdict(true, false) == PL_BLE_BOND_KEEP);
-    assert(pl_ble_pairing_complete_verdict(true, true) == PL_BLE_BOND_REMOVE);
+    assert(pl_ble_pairing_complete_verdict(false, false, false) == PL_BLE_BOND_NONE);
+    assert(pl_ble_pairing_complete_verdict(false, true, false) == PL_BLE_BOND_NONE);
+    assert(pl_ble_pairing_complete_verdict(true, false, false) == PL_BLE_BOND_KEEP);
+    assert(pl_ble_pairing_complete_verdict(true, true, false) == PL_BLE_BOND_REMOVE);
+    // Declined re-pair of an approved phone (Phone control Off): the approved slot is never removed.
+    assert(pl_ble_pairing_complete_verdict(true, true, true) == PL_BLE_BOND_KEEP);
+    assert(pl_ble_pairing_complete_verdict(true, false, true) == PL_BLE_BOND_KEEP);
+    assert(pl_ble_pairing_complete_verdict(false, true, true) == PL_BLE_BOND_NONE);
 
     // A link that ends: a stranger that paired and left without asking is one failure;
     // a request (counted by itself), an approval, or a link with no new bond is not.

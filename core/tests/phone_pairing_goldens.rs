@@ -59,9 +59,9 @@ fn scenes(w: u32) -> Vec<(&'static str, image::RgbImage)> {
     let mut app = asked(w);
     at(&mut app, 200_000);
     out.push(("ask_unarmed", shot(&mut app, w)));
-    at(&mut app, 3_500_000);
-    out.push(("ask_armed_12s", shot(&mut app, w)));
-    at(&mut app, 14_200_000);
+    at(&mut app, 5_000_000);
+    out.push(("ask_armed_25s", shot(&mut app, w)));
+    at(&mut app, 29_200_000);
     out.push(("ask_last_second", shot(&mut app, w)));
     app.handle_input(vec![NavIntent::Select]);
     out.push(("phone_allowed", shot(&mut app, w)));

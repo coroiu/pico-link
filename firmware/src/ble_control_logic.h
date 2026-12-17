@@ -1165,11 +1165,13 @@ typedef enum {
     PL_BLE_BOND_REMOVE,   // the pairing was refused at its start: remove the slot, disconnect
 } pl_ble_bond_verdict_t;
 
-static inline pl_ble_bond_verdict_t pl_ble_pairing_complete_verdict(bool success, bool declined_at_start) {
+static inline pl_ble_bond_verdict_t pl_ble_pairing_complete_verdict(bool success, bool declined_at_start, bool slot_was_approved) {
     if (!success) {
         return PL_BLE_BOND_NONE;
     }
-    return declined_at_start ? PL_BLE_BOND_REMOVE : PL_BLE_BOND_KEEP;
+    // A declined re-pair of an APPROVED phone (Phone control Off) must never delete that
+    // phone's slot: the old bond stays, the declined pairing just ends with the disconnect.
+    return (declined_at_start && !slot_was_approved) ? PL_BLE_BOND_REMOVE : PL_BLE_BOND_KEEP;
 }
 
 // Why a request ended without an accept (debug counters and logs).

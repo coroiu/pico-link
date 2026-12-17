@@ -66,6 +66,7 @@ static btstack_timer_source_t s_timer;
 static pl_ble_window_t s_window;
 static bool s_pairing;
 static bool s_pair_declined;     // PAIRING_STARTED refused this pairing: the backstop removes any bond it makes
+static bool s_pair_known_approved; // the slot this pairing re-pairs was approved before: never removed by the backstop
 static bool s_pair_pre_approved; // window/dev flag open when this pairing started: approve with no press
 static bool s_link_new_bond;     // this link's pairing left an unapproved bond
 static bool s_link_requested;    // an approval request was made on this link
@@ -750,6 +751,7 @@ static void on_connected(hci_con_handle_t h, uint16_t interval, uint8_t latency)
     s_revoked = false;
     s_pairing = false;
     s_pair_declined = false;
+    s_pair_known_approved = false;
     s_pair_pre_approved = false;
     s_link_new_bond = false;
     s_link_requested = false;
@@ -794,6 +796,7 @@ static void on_disconnected(uint8_t reason) {
     s_link_new_bond = false;
     s_link_requested = false;
     s_pair_declined = false;
+    s_pair_known_approved = false;
     s_pair_pre_approved = false;
     s_link_approved = -1;
     s_con = HCI_CON_HANDLE_INVALID;
@@ -947,6 +950,7 @@ static void sm_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t size
         }
         s_pairing = true;
         s_pair_declined = false;
+        s_pair_known_approved = known_slot >= 0 && slot_approved(known_slot);
         s_pair_pre_approved = window;
         s_since_us = now_us(); // a human taps "Pair": longer allowance
         if (d == PL_BLE_START_REPLACE_UNAPPROVED) {
@@ -993,7 +997,7 @@ static void sm_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t size
         s_pairing = false;
         s_since_us = now_us();
         s_link_approved = -1; // BTstack rewrote the entry (authorized byte cleared)
-        pl_ble_bond_verdict_t bv = pl_ble_pairing_complete_verdict(status == ERROR_CODE_SUCCESS, s_pair_declined);
+        pl_ble_bond_verdict_t bv = pl_ble_pairing_complete_verdict(status == ERROR_CODE_SUCCESS, s_pair_declined, s_pair_known_approved);
         if (bv == PL_BLE_BOND_NONE) {
             gap_disconnect(h);
         } else if (bv == PL_BLE_BOND_REMOVE) {
@@ -1261,8 +1265,18 @@ void pl_ble_control_init(void) {
                 n++;
             }
         }
-        bool ok = pl_persist_ble_approval_mark_migrated();
-        pl_log("ble: approval migration: %d existing bond(s) approved, marker %s\r\n", n, ok ? "written" : "NOT written");
+        // Bounded retry: if the marker never lands, the next boot re-approves every bond
+        // present then, a stranger's unapproved one included. Residual risk, documented:
+        // persistent flash failure here is a dying part; the flags above stay set and we log loudly.
+        bool ok = false;
+        for (int attempt = 0; attempt < 3 && !ok; attempt++) {
+            ok = pl_persist_ble_approval_mark_migrated() && pl_persist_ble_approval_migrated();
+        }
+        if (ok) {
+            pl_log("ble: approval migration: %d existing bond(s) approved, marker written\r\n", n);
+        } else {
+            pl_log("ble: !!! approval migration: %d bond(s) approved but the PL:S:16 marker could NOT be written/verified after 3 tries: next boot re-approves every bond\r\n", n);
+        }
     }
     recount();
 
