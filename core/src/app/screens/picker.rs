@@ -375,7 +375,7 @@ mod tests {
     #[test]
     fn usb_footer_notes_fit_the_footer_lines_at_both_widths() {
         let body = face(Role::Body);
-        for class in 0..=u8::MAX {
+        for class in 0..=101_u64 {
             let Some(note) = crate::app::screens::help::usb_mode_note(class) else { continue };
             for content in [206_u32, 286] {
                 let lines = body.wrap(note, text_measure(content), 64);

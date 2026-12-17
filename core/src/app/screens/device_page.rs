@@ -60,7 +60,7 @@ const EFFECT_ROW_KEY: ListItemKey = ListItemKey::from_u64(7);
 /// The `Max sample rate` row (bead `pico-link-f1rf.6`).
 const MAX_RATE_ROW_KEY: ListItemKey = ListItemKey::from_u64(9);
 
-/// The `Max sample rate` row: shown only when this image has Hi-res and LDAC has
+/// The `Max sample rate` row: shown only when this image has the 96 kHz setting and LDAC has
 /// been negotiated with these headphones (the capability is read from their LDAC
 /// capabilities then; before that there is nothing true to say, so no row, not a
 /// dash). 96 kHz in the primary tone, 48 kHz as a plain secondary fact.

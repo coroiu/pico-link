@@ -27,25 +27,35 @@ pub(crate) const VOLUME_BOTH_WAYS: &str = volume_both_ways!();
 pub(crate) const VOLUME_ONE_WAY: &str = volume_one_way!();
 const STANDARD_MEANING: &str = concat!("For computers. ", volume_both_ways!());
 const COMPATIBLE_MEANING: &str = concat!("For game consoles and older devices. ", volume_one_way!());
-// Hi-res (bead `pico-link-f1rf.6`, copy: `2026-12-17-hires-ui-copy.md` with the COPY FINAL overrides). The
-// volume sentence is left out of every Hi-res string until a Mac proves it (f1rf.7).
-const HIRES_MEANING: &str = "For 96 kHz music. Headphones that can't play 96 kHz get 48 kHz.";
-const HIRES_INFO: &str = "For 96 kHz music. Headphones that play LDAC at 96 kHz get 96 kHz. Other headphones get 48 kHz.";
-/// The Hi-res confirm's body (the headline is `Switch to Hi-res?`).
-pub(crate) const HIRES_CONFIRM_BODY: &str = "Only helps with 96 kHz music. A new device may appear.";
+// 96 kHz audio (bead `pico-link-f1rf.16.4`, copy: `2026-12-17-hires-toggle-copy.md` with the copy-editor's
+// COPY DECISIONS on `pico-link-f1rf.16`). A separate switch, not a class. Facts: with the ring at 96 kHz an
+// LDAC sink that takes 96 kHz gets it, every other sink is decimated to 48 kHz (a2dp.c rate path).
+/// The picker footer while the 96 kHz row is focused.
+const TOGGLE_NOTE: &str = "Only helps with 96 kHz music. Headphones that can't play 96 kHz get 48 kHz.";
+const TOGGLE_INFO: &str = "Offers 96 kHz to your computer in both modes. The computer picks 48 or 96 kHz. Only helps with 96 kHz music. Headphones that play LDAC at 96 kHz get 96 kHz. Other headphones get 48 kHz.";
+/// The 96 kHz row's label and the info block's heading.
+pub(crate) const TOGGLE_LABEL: &str = "96 kHz audio";
+/// The confirm bodies and headlines (the headline is the short form: the full one is 175 px against 158).
+pub(crate) const TOGGLE_CONFIRM_ON_BODY: &str = "Only helps with 96 kHz music. It turns off again if it fails.";
+pub(crate) const TOGGLE_CONFIRM_OFF_BODY: &str = "Audio stops while the dongle restarts.";
+pub(crate) const TOGGLE_CONFIRM_ON_HEADLINE: &str = "Turn on 96 kHz?";
+pub(crate) const TOGGLE_CONFIRM_OFF_HEADLINE: &str = "Turn off 96 kHz?";
+/// The revert notice's body when the 96 kHz setting was the change (GET_INFO `usb_hires` bit 4).
+pub(crate) const TOGGLE_REVERT_BODY: &str = "96 kHz audio didn't work after two tries. It's off again.";
 
 /// The USB audio picker option keys: the class number (1 = Compatible/UAC1,
 /// 2 = Standard/UAC2).
 const KEY_COMPATIBLE: u64 = 1;
 const KEY_STANDARD: u64 = 2;
-const KEY_HIRES: u64 = 3;
+/// The 96 kHz row's picker key (not a class number).
+pub(crate) const KEY_TOGGLE: u64 = 100;
 
 /// What the USB audio picker shows under its rows for the focused mode.
-pub(crate) const fn usb_mode_note(class: u8) -> Option<&'static str> {
-    match class {
-        1 => Some(COMPATIBLE_MEANING),
-        2 => Some(STANDARD_MEANING),
-        3 => Some(HIRES_MEANING),
+pub(crate) const fn usb_mode_note(key: u64) -> Option<&'static str> {
+    match key {
+        KEY_COMPATIBLE => Some(COMPATIBLE_MEANING),
+        KEY_STANDARD => Some(STANDARD_MEANING),
+        KEY_TOGGLE => Some(TOGGLE_NOTE),
         _ => None,
     }
 }
@@ -61,14 +71,14 @@ pub(crate) static USB_AUDIO: HelpText = HelpText {
     ],
 };
 
-/// The USB audio page for an image that offers Hi-res: three blocks, the page
-/// scrolls (274 px at 240).
-pub(crate) static USB_AUDIO_HIRES: HelpText = HelpText {
+/// The USB audio page for an image that has the 96 kHz setting: three blocks, the
+/// page scrolls.
+pub(crate) static USB_AUDIO_96K: HelpText = HelpText {
     title: "USB audio",
     blocks: &[
         HelpBlock::options(&[KEY_STANDARD], "Standard (UAC2)", STANDARD_MEANING),
         HelpBlock::options(&[KEY_COMPATIBLE], "Compatible (UAC1)", COMPATIBLE_MEANING),
-        HelpBlock::options(&[KEY_HIRES], "Hi-res (UAC2, 96 kHz)", HIRES_INFO),
+        HelpBlock::options(&[KEY_TOGGLE], TOGGLE_LABEL, TOGGLE_INFO),
     ],
 };
 
@@ -231,10 +241,10 @@ pub(crate) static EFFECT: HelpText = HelpText {
 pub(crate) static USB_IN: HelpText = HelpText { title: "USB in", blocks: &[HelpBlock::text("The format of the audio coming in over USB.")] };
 
 // Facts: the headphones' LDAC capability byte (a2dp.c) says whether they take 96 kHz; the stream only runs at
-// 96 kHz when USB audio is Hi-res (f1rf.5), everything else gets 48 kHz through the decimator.
+// 96 kHz when the 96 kHz audio setting is on (f1rf.16), everything else gets 48 kHz through the decimator.
 pub(crate) static MAX_SAMPLE_RATE: HelpText = HelpText {
     title: "Max sample rate",
-    blocks: &[HelpBlock::text("The highest sample rate these headphones accept. They get 96 kHz only when USB audio is set to Hi-res.")],
+    blocks: &[HelpBlock::text("The highest sample rate these headphones accept. They get 96 kHz only when 96 kHz audio is on.")],
 };
 
 pub(crate) static A2DP: HelpText = HelpText {
@@ -242,7 +252,7 @@ pub(crate) static A2DP: HelpText = HelpText {
     blocks: &[HelpBlock::text("The Bluetooth audio connection. Streaming means audio is going to the headphones.")],
 };
 
-/// Every page that fits one screen, for the fit test. `USB_AUDIO_HIRES` is
+/// Every page that fits one screen, for the fit test. `USB_AUDIO_96K` is
 /// longer on purpose (it scrolls) and has its own pinned test.
 #[cfg(test)]
 pub(crate) static ALL: &[&HelpText] = &[

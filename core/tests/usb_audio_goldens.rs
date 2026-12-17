@@ -30,8 +30,7 @@ fn status(active: u8, committed: u8, trial: u8, last_result: u8) -> Event {
 
 /// An image with the 96 kHz toggle (bead `pico-link-f1rf.16.8`): classes 1 and 2, the
 /// toggle supported and, when `offered`, on and offered this boot. 96 kHz is no
-/// longer a class (the v0.20 "Hi-res" row and its screens are gone; the new toggle row
-/// is bead f1rf.16.4).
+/// longer a class.
 fn status_hires(active: u8, offered: bool, last_result: u8, last_trial: u8, last_revert: bool) -> Event {
     let hires = 0x01 | if offered { 0x02 | 0x04 } else { 0 } | if last_revert { 0x10 } else { 0 };
     Event::UsbClassStatus { active, committed: active, trial: 0, last_result, modes_supported: 6, last_trial, hires }
@@ -99,11 +98,44 @@ fn scenes(w: u32) -> Vec<(&'static str, image::RgbImage)> {
     app.handle_event(status(1, 1, 0, 2));
     out.push(("notice_back_to_compatible", shot(&mut app, w)));
 
-    // A toggle-only revert: C names the committed class as the failed trial, so the
-    // notice uses the generic wording.
+    // The 96 kHz setting was the change (GET_INFO bit 4): the notice names it.
     let mut app = App::new(w, 240);
     app.handle_event(status_hires(2, false, 2, 2, true));
-    out.push(("hires_notice_unknown", shot(&mut app, w)));
+    out.push(("notice_96k_reverted", shot(&mut app, w)));
+
+    // The 96 kHz row: Off / On / Trying, focused (footer note) and its confirm and info page.
+    let toggle = |bits: u8| Event::UsbClassStatus { active: 2, committed: 2, trial: 0, last_result: 0, modes_supported: 6, last_trial: 0, hires: bits };
+    let on_row = |bits: u8| {
+        let mut app = App::new(w, 240);
+        app.handle_event(toggle(bits));
+        open_settings_on_usb_row(&mut app);
+        app.handle_input(vec![NavIntent::Select, NavIntent::Down, NavIntent::Down]);
+        app
+    };
+    let mut app = on_row(0x01);
+    out.push(("picker_96k_off", shot(&mut app, w)));
+    let mut app = on_row(0x01 | 0x02 | 0x04);
+    out.push(("picker_96k_on", shot(&mut app, w)));
+    let mut app = on_row(0x01 | 0x08);
+    out.push(("picker_96k_trying", shot(&mut app, w)));
+    // Not focused: the mode row's own footer, so the third row is seen at rest.
+    let mut app = App::new(w, 240);
+    app.handle_event(toggle(0x01 | 0x02 | 0x04));
+    open_settings_on_usb_row(&mut app);
+    app.handle_input(vec![NavIntent::Select]);
+    out.push(("picker_96k_row_at_rest", shot(&mut app, w)));
+    for (name, bits) in [("confirm_96k_on", 0x01_u8), ("confirm_96k_off", 0x01 | 0x02 | 0x04)] {
+        let mut app = on_row(bits);
+        app.handle_input(vec![NavIntent::Select]);
+        app.render();
+        out.push((name, shot(&mut app, w)));
+    }
+    let mut app = on_row(0x01);
+    app.handle_input(vec![NavIntent::ShortcutY]);
+    out.push(("info_96k", shot(&mut app, w)));
+    let mut app = on_row(0x01);
+    app.handle_input(vec![NavIntent::ShortcutY, NavIntent::Up, NavIntent::Up, NavIntent::Up, NavIntent::Up]);
+    out.push(("info_96k_top", shot(&mut app, w)));
 
     // --- Device page: Max sample rate, and Home's rate qualifier. ---
     let device_page = |mut app: App| {

@@ -322,69 +322,108 @@ fn the_turn_on_rail_word_fits_its_slot() {
     assert!(width <= crate::render::chrome::RAIL_WIDTH, "{width}");
 }
 
-/// Fit pins for the Hi-res strings the copy design flagged as 0 px margins (bead
-/// `pico-link-f1rf.6`): nothing may be ellipsised, and the notice stays <= 3 lines.
+/// A status with the 96 kHz setting: `bits` = the GET_INFO `usb_hires` byte.
+fn status_toggle(bits: u8) -> Event {
+    Event::UsbClassStatus { active: 2, committed: 2, trial: 0, last_result: 0, modes_supported: 6, last_trial: 0, hires: bits }
+}
+
+const SUPPORTED: u8 = 1;
+const ON: u8 = 2;
+const PENDING: u8 = 8;
+
+/// Fit pins for the 96 kHz strings (bead `pico-link-f1rf.16.4`): nothing may be
+/// ellipsised, the confirm body stays <= 3 lines, and the On body's line 2 is pinned at
+/// 157 of 158 px (a 1 px margin: a font or wrap change must not tip it).
 #[test]
-fn the_hires_strings_fit_where_the_copy_design_flagged_zero_margins() {
-    use crate::render::info::text_measure;
-    use crate::render::text::{face, Role};
-    let body = face(Role::Body);
+fn the_96k_strings_fit_and_the_on_body_keeps_its_one_pixel_margin() {
+    use super::screens::help;
     let small = face(Role::Small);
-    let tried = |n: &str| format!("{n} didn't work after two tries. Pico Link is on Standard again.");
-    let unknown = "The new mode didn't work after two tries. Pico Link is on Compatible again.";
-    for (panel, content) in [(240_u32, 206_u32), (320, 286)] {
-        // The notice/confirm card wraps 24 px inside the content width (158 / 238).
-        let measure = if panel == 240 { 158 } else { 238 };
-        let _ = text_measure(content);
-        for text in [tried("Hi-res"), String::from(unknown), String::from("Only helps with 96 kHz music. A new device may appear.")] {
-            let lines = small.wrap(&text, measure, 8);
-            assert!(lines.len() <= 3, "{panel}: {} lines for {text:?}: {lines:?}", lines.len());
-            assert!(lines.iter().all(|l| !l.ends_with('\u{2026}')), "{panel}: ellipsised {text:?}");
+    let heading = face(Role::Heading);
+    for (panel, measure, on_lines) in [(240_u32, 158_u32, 3_usize), (320, 238, 2)] {
+        let on = small.wrap(help::TOGGLE_CONFIRM_ON_BODY, measure, 8);
+        assert_eq!(on.len(), on_lines, "{panel}: {on:?}");
+        assert!(small.wrap(help::TOGGLE_CONFIRM_OFF_BODY, measure, 8).len() <= 2);
+        let notice = small.wrap(help::TOGGLE_REVERT_BODY, measure, 8);
+        assert!(notice.len() <= 3, "{panel}: {notice:?}");
+        for text in [help::TOGGLE_CONFIRM_ON_BODY, help::TOGGLE_CONFIRM_OFF_BODY, help::TOGGLE_REVERT_BODY] {
+            let lines = small.wrap(text, measure, 8);
+            assert_eq!(lines.join(" "), text, "{panel}: nothing may be cut off");
+        }
+        for headline in [help::TOGGLE_CONFIRM_ON_HEADLINE, help::TOGGLE_CONFIRM_OFF_HEADLINE] {
+            assert_eq!(heading.wrap(headline, measure, 2).len(), 1, "{panel}: {headline}");
         }
     }
-    // Device page row: label + value against the 160 px readonly budget at 240 (Row::fit steps the value down a face otherwise).
-    let (label, v48, v96) = (body.width("Max sample rate"), body.width("48 kHz"), body.width("96 kHz"));
-    eprintln!("max-rate row px: label {label} + 48 kHz {v48} = {}, + 96 kHz {v96} = {}", label + v48, label + v96);
-    assert!(label + v48 <= 182 && label + v96 <= 182, "the row overruns the 182 px content width");
+    let lines = small.wrap(help::TOGGLE_CONFIRM_ON_BODY, 158, 8);
+    let widths: Vec<u32> = lines.iter().map(|l| small.width(l)).collect();
+    assert_eq!(widths[1], 157, "line 2 of the On body: {lines:?} {widths:?}");
+    assert!(widths.iter().all(|w| *w <= 158));
+    // The full headline does not fit one line at 240, which is why the short one stands.
+    assert!(heading.width("Turn on 96 kHz audio?") > 158);
+    // The row: label + longest value fits the 182 px content width.
+    let body = face(Role::Body);
+    assert!(body.width(help::TOGGLE_LABEL) + body.width("Trying") <= 182);
 }
 
 #[test]
-fn hires_is_offered_only_with_bit_3_third_in_order_and_confirms_with_its_own_words() {
-    use super::screens::usb_audio::{confirm_body, UsbNotice};
-    use super::UsbClassStatus;
-    assert_eq!(UsbClassStatus::class_name(3), "Hi-res");
-    assert_eq!(confirm_body(3), "Only helps with 96 kHz music. A new device may appear.");
-    // Two-mode image: picker has two rows, so Down twice stays on the last.
+fn the_96k_row_is_hidden_until_supported_and_sits_under_the_two_modes() {
     let mut app = App::new(240, 240);
-    app.handle_event(status_modes(2, 2, 0, 0, 14));
+    app.handle_event(status_toggle(0));
     open_usb_picker(&mut app);
-    app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]);
-    app.render();
-    assert_eq!(app.current_screen_title(), "USB audio");
-    app.handle_input(vec![]);
-    // Select on the third row is Hi-res: the confirm queues class 3 after the dwell.
-    arm(&mut app);
-    app.handle_input(vec![NavIntent::Select]);
-    assert_eq!(app.poll_command(), Some(Command::SetUsbClass { class: 3 }));
-    // Without bit 3 there is no third row: the same keys land on Compatible.
-    let mut app = App::new(240, 240);
-    app.handle_event(status(2, 2, 0, 0));
-    open_usb_picker(&mut app);
+    // Without the setting: two rows, Down twice lands on Compatible.
     app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]);
     arm(&mut app);
     app.handle_input(vec![NavIntent::Select]);
     assert_eq!(app.poll_command(), Some(Command::SetUsbClass { class: 1 }));
-    let _ = UsbNotice::reverted(2, 0, false);
+    // With it: the third row is the 96 kHz row.
+    let mut app = App::new(240, 240);
+    app.handle_event(status_toggle(SUPPORTED));
+    open_usb_picker(&mut app);
+    app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+    arm(&mut app);
+    app.handle_input(vec![NavIntent::Select]);
+    assert_eq!(app.poll_command(), Some(Command::SetUsbHires { on: true }));
 }
 
 #[test]
-fn the_revert_notice_names_the_failed_mode_or_goes_generic() {
-    let named = |active, tried, hires| super::screens::usb_audio::UsbNotice::reverted(active, tried, hires);
+fn picking_the_96k_row_confirms_and_asks_for_the_opposite_or_cancels_a_pending_change() {
+    for (bits, want) in [(SUPPORTED, true), (SUPPORTED | ON, false), (SUPPORTED | PENDING, false), (SUPPORTED | ON | PENDING, true)] {
+        let mut app = App::new(240, 240);
+        app.handle_event(status_toggle(bits));
+        open_usb_picker(&mut app);
+        app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+        assert_eq!(app.poll_command(), None, "nothing is sent before the confirm: {bits:#x}");
+        arm(&mut app);
+        app.handle_input(vec![NavIntent::Select]);
+        assert_eq!(app.poll_command(), Some(Command::SetUsbHires { on: want }), "{bits:#x}");
+    }
+    // Cancel (Back) sends nothing.
+    let mut app = App::new(240, 240);
+    app.handle_event(status_toggle(SUPPORTED));
+    open_usb_picker(&mut app);
+    app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+    arm(&mut app);
+    app.handle_input(vec![NavIntent::Back]);
+    assert_eq!(app.poll_command(), None);
+}
+
+#[test]
+fn the_96k_row_value_reads_on_off_or_trying() {
+    use super::screens::usb_audio::toggle_value;
+    use super::UsbClassStatus;
+    let v = |bits| toggle_value(UsbClassStatus::from_wire(2, 2, 0, 0, 6, 0, bits));
+    assert_eq!((v(SUPPORTED), v(SUPPORTED | ON), v(SUPPORTED | PENDING), v(SUPPORTED | ON | PENDING)), ("Off", "On", "Trying", "Trying"));
+}
+
+#[test]
+fn the_revert_notice_names_96k_when_it_was_the_change_else_the_class() {
+    let named = |active, tried, toggle| super::screens::usb_audio::UsbNotice::reverted(active, tried, toggle);
     let body = |n: &super::screens::usb_audio::UsbNotice| n.body_for_test().to_string();
-    assert_eq!(body(&named(2, 3, true)), "Hi-res didn't work after two tries. Pico Link is on Standard again.");
-    assert_eq!(body(&named(2, 0, true)), "The new mode didn't work after two tries. Pico Link is on Standard again.");
-    // A two-mode image keeps the old derivation.
+    assert_eq!(body(&named(2, 0, true)), "96 kHz audio didn't work after two tries. It's off again.");
+    assert_eq!(body(&named(2, 1, true)), "96 kHz audio didn't work after two tries. It's off again.");
+    assert_eq!(body(&named(1, 2, false)), "Standard didn't work after two tries. Pico Link is on Compatible again.");
     assert_eq!(body(&named(1, 0, false)), "Standard didn't work after two tries. Pico Link is on Compatible again.");
+    // A legacy class 3 reads as unknown, not as a mode.
+    assert_eq!(super::UsbClassStatus::class_name(3), "Mode 3");
 }
 
 #[test]
