@@ -712,7 +712,7 @@ pl_cfg_result_t pl_cfg_route(
         // mask but only real when the controller does LE (an ESP32 on the BR/EDR-only
         // 1.1.0 image does not).
         if (!pl_ble_control_le_ok()) {
-            info.op_mask &= ~((1u << 28) | (1u << 29));
+            info.op_mask &= ~((1u << 28) | (1u << 29) | (1u << 31));
         }
 #endif
         info.library_max_len = PL_CFG_LIBRARY_MAX_LEN;
@@ -775,8 +775,11 @@ pl_cfg_result_t pl_cfg_route(
         info.usb_hide = (uint8_t)((pl_usb_hide_enabled() ? PL_CFG_USB_HIDE_ENABLED : 0u) | (pl_usb_presence_hidden() ? PL_CFG_USB_HIDE_HIDDEN : 0u));
         // info_ver 11 append (bead pico-link-l838.22.4). Zero where BLE control is not built.
 #if PL_BLE_CONTROL
-        info.phone_control = (uint8_t)((pl_ble_control_enabled() ? PL_CFG_PHONE_CONTROL_ON : 0u) |
-                                       (pl_ble_control_confirm_pending() ? PL_CFG_PHONE_CONTROL_CONFIRM : 0u));
+        // Without LE the setting reads as unavailable (0), like a build without BLE.
+        if (pl_ble_control_le_ok()) {
+            info.phone_control = (uint8_t)((pl_ble_control_enabled() ? PL_CFG_PHONE_CONTROL_ON : 0u) |
+                                           (pl_ble_control_confirm_pending() ? PL_CFG_PHONE_CONTROL_CONFIRM : 0u));
+        }
 #endif
         pl_cfg_result_t r = reply(&info, (uint16_t)sizeof(info), wLength, reply_buf, reply_cap);
         // Only a reply long enough to carry last_result consumes the one-shot.

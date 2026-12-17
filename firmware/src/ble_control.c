@@ -784,6 +784,7 @@ static void sm_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t size
 }
 
 #ifdef PL_DEBUG_REMOTE
+static void debug_stat_confirm(void);
 static void debug_stat(void) {
     const pl_ble_params_t *p = &s_params;
     pl_log("ble: stat con=%d itv=%u lat=%u target=%u state=%u slowed=%d streaming=%d air_damage=%d ovr=%d\r\n",
