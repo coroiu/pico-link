@@ -82,10 +82,12 @@ see and manage these things in the web companion instead.
   bar on (Settings > Now playing).
 - **Screensaver**: black, dim or an animated aurora.
 - **Phone control over Bluetooth.** Open the web companion in Chrome on Android
-  and control the dongle without a cable. You pair the phone once, in a
-  60-second window you open from the dongle. It works on the Pimoroni board and
-  the Pico 2 W, and not yet on the custom board. The page updates about every
-  1-2 seconds. It has no level meter.
+  and control the dongle without a cable. Tap Pair on the phone, then press
+  the dongle's button within 15 seconds. On the Pimoroni board, choose Allow on
+  the screen instead. Turn **Phone control** off in Settings, or on the web
+  Dongle page over USB, to stop Bluetooth to phones. It works on the Pimoroni
+  board and the Pico 2 W, and not yet on the custom board. The page updates
+  about every 1-2 seconds. It has no level meter.
 - **[Web companion](https://picolink.coroiu.com/)**: live view, EQ editor,
   backup and firmware updates from the browser.
 
