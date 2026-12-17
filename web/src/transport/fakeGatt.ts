@@ -30,7 +30,7 @@ export interface FakeGattOptions {
   hangStartNotifications?: boolean;
 }
 
-export function helloBytes(o: { proto?: number; maxFrag?: number; state?: number; intervalUnits?: number; latency?: number } = {}): Uint8Array {
+export function helloBytes(o: { proto?: number; maxFrag?: number; state?: number; intervalUnits?: number; latency?: number; flags7?: number } = {}): Uint8Array {
   const b = new Uint8Array(8);
   b[0] = o.proto ?? 1;
   b[1] = (o.maxFrag ?? 20) & 0xff;
@@ -39,6 +39,7 @@ export function helloBytes(o: { proto?: number; maxFrag?: number; state?: number
   b[4] = (o.intervalUnits ?? 0) & 0xff;
   b[5] = ((o.intervalUnits ?? 0) >> 8) & 0xff;
   b[6] = o.latency ?? 0;
+  b[7] = o.flags7 ?? 0;
   return b;
 }
 

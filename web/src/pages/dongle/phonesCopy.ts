@@ -29,3 +29,43 @@ export const PHONES_COPY = {
   saved: "Saved on the dongle",
   paired: "Phone paired.",
 } as const;
+
+/**
+ * The pairing dialog on a phone, shown while the dongle decides whether to let this phone in (bead pico-link-l838.22.13).
+ * DRAFTS pending the copy-editor pass. "pair" for the asking event, "dongle" on the web.
+ */
+const seconds = (n: number) => `${n} ${n === 1 ? "second" : "seconds"}`;
+export const PAIR_DIALOG_COPY = {
+  connectingTitle: "Connecting to the dongle",
+  connectingBody: "This takes a few seconds.",
+  phoneTitle: "Pair on your phone",
+  phoneBody: "Your phone is asking to pair with the dongle. Tap Pair.",
+  askTitle: "The dongle has to let this phone in",
+  askBodyHeadless: "Your phone has paired. Tap Ask to pair, then press the button on the dongle.",
+  askBodyScreen: "Your phone has paired. Tap Ask to pair, then choose Allow on the dongle's screen.",
+  waitingTitle: "Waiting for the dongle",
+  waitingHeadless: "Press the button on the dongle now.",
+  waitingScreen: "Choose Allow on the dongle's screen now.",
+  countdown: (n: number) => `${seconds(n)} left.`,
+  declinedTitle: "The dongle did not let this phone in",
+  declinedBody: "Someone chose Ignore on the dongle.",
+  timedOutTitle: "Time ran out",
+  timedOutBodyHeadless: "Nobody pressed the button in time. Ask again, then press it within 30 seconds.",
+  timedOutBodyScreen: "Nobody chose Allow in time. Ask again, then choose it within 30 seconds.",
+  cancelledTitle: "Request cancelled",
+  cancelledBody: "The dongle has not let this phone in.",
+  cooldownTitle: "The dongle isn't taking new phones right now",
+  cooldownBody: (s: number | null) => (s === null ? "Wait at least a minute, then ask again." : `You can ask again in ${seconds(s)}.`),
+  fullTitle: "The dongle is full",
+  fullBody: "The dongle already has 4 phones paired. Forget one first.",
+  offTitle: "Phone control is off",
+  offBodyHeadless: "Turn it on from a computer over USB.",
+  offBodyScreen: "Turn it on in the dongle's Settings or from a computer over USB.",
+  droppedTitle: "The dongle closed the connection",
+  droppedBody: "It closes the connection after a minute with no request. Connect again to continue.",
+  ask: "Ask to pair",
+  askAgain: "Ask again",
+  cancel: "Cancel",
+  close: "Close",
+  connectAgain: "Connect again",
+} as const;

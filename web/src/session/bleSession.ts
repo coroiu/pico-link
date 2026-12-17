@@ -6,6 +6,9 @@ import type { SessionOptions } from "./session";
 import { createStore } from "./store";
 import type { Store } from "./store";
 import type { BleTransportOptions } from "../transport/ble";
+import { BleAbortedError } from "../transport/approval";
+import type { PairView } from "../transport/approval";
+import type { PairingController } from "./pairing";
 import { BleConnectTimeoutError, BleIncompatibleError, BleNeedsAllowError, BleSecurityError, BleTransport, isWebBluetoothSupported, PL_BLE_FILTERS, withConnectDeadline } from "../transport/ble";
 
 /** Why the last Bluetooth connect attempt did not reach a ready session; null when there is nothing to report. */
@@ -56,12 +59,15 @@ export interface BleSessionManagerOptions extends SessionOptions {
  * One page's Bluetooth session lifecycle. Opens are serialised through one chain (the same race the USB manager fixed:
  * two openers must not both tear down and then both assign the current session).
  */
-export class BleSessionManager {
+export class BleSessionManager implements PairingController {
   /** The reason the last attempt failed, for the connect screen. */
   readonly issue: Store<BleIssue | null> = createStore<BleIssue | null>(null);
 
   /** Set while a connect waits for a person at the dongle to let this phone in; `headless` picks the words. */
   readonly confirming: Store<{ headless: boolean } | null> = createStore<{ headless: boolean } | null>(null);
+
+  /** The pairing dialog (approval gate firmware): the stage while this phone waits to be approved on the dongle; null otherwise. */
+  readonly view: Store<PairView | null> = createStore<PairView | null>(null);
 
   /** Counts the phones this page paired with after a wait for the dongle (a "Phone paired." toast listens). */
   readonly paired: Store<number> = createStore(0);
@@ -74,6 +80,8 @@ export class BleSessionManager {
   private readonly options: BleSessionManagerOptions;
   private readonly storage: KeyValueStorage | null;
   private currentSession: Session | undefined;
+  private liveTransport: BleTransport | null = null;
+  private lastDevice: BluetoothDevice | null = null;
   private openChain: Promise<void> = Promise.resolve();
 
   constructor(options: BleSessionManagerOptions) {
@@ -124,6 +132,28 @@ export class BleSessionManager {
 
   stop(): void {
     void this.releaseSession();
+  }
+
+  ask(): void {
+    void this.liveTransport?.requestApproval().catch(() => undefined);
+  }
+
+  cancel(): void {
+    void this.liveTransport?.cancelApproval().catch(() => undefined);
+  }
+
+  /** The dialog's Close: the connect ends without an error note, the dialog goes. */
+  close(): void {
+    this.liveTransport?.abort();
+    this.view.set(null);
+  }
+
+  /** The dongle dropped the link while this phone waited: connect to the same dongle again. */
+  reconnect(): void {
+    const device = this.lastDevice;
+    if (!device) return;
+    this.view.set(null);
+    void this.enqueueOpen(device, false, this.beginAttempt("connecting")).catch(() => undefined);
   }
 
   /** Tells the connect screen why the link ended (set by a page action, not by a failed connect). */
@@ -179,22 +209,50 @@ export class BleSessionManager {
     this.issue.set(null);
     const transport = new BleTransport({ device, knownBonded: this.bondedIds().has(device.id), ...this.options.transportOptions });
     const session = new Session(transport, this.options);
+    this.lastDevice = device;
+    this.liveTransport = transport;
+    this.view.set(null);
     let waited = false;
+    let lastStage: PairView["stage"] | null = null;
+    let lastHeadless = false;
+    // The dialog is up while a person has to act: the connect deadline stops then and restarts on approval.
+    const holding = createStore(false);
+    const unsubscribePairing = transport.pairing.subscribe(() => {
+      const v = transport.pairing.getSnapshot();
+      if (v) {
+        lastStage = v.stage;
+        lastHeadless = v.headless;
+      }
+      holding.set(v !== null);
+      this.view.set(v);
+    });
     const unsubscribeConfirming = transport.confirming.subscribe(() => {
       const c = transport.confirming.getSnapshot();
       if (c) waited = true;
       this.confirming.set(c);
     });
     try {
-      await withConnectDeadline(session.start(), this.options.connectDeadlineMs);
+      await withConnectDeadline(session.start(), this.options.connectDeadlineMs, holding);
     } catch (err) {
       // After a deadline the link may be wedged mid-pairing: do not wait for the close, it must not hold up the retry.
       const stopping = session.stop().catch(() => undefined);
       if (!(err instanceof BleConnectTimeoutError)) await stopping;
+      if (err instanceof BleAbortedError) {
+        this.view.set(null);
+        return;
+      }
+      // The dongle closed the link while this phone waited for its answer (it does after a minute with no request).
+      if (lastStage !== null && lastStage !== "phone" && !(err instanceof BleConnectTimeoutError)) {
+        this.view.set({ stage: "dropped", headless: lastHeadless, secondsLeft: 0, cooldownS: null });
+        return;
+      }
+      this.view.set(null);
       if (err instanceof BleSecurityError) this.forgetBonded(device.id);
       this.issue.set(issueOf(err));
       return;
     } finally {
+      unsubscribePairing();
+      if (this.liveTransport === transport) this.liveTransport = null;
       unsubscribeConfirming();
       this.confirming.set(null);
     }

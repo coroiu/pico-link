@@ -31,6 +31,8 @@ export const BleStatus = {
   BadFrame: 4,
   /** A guarded op declined; try again later. Not an error. */
   Refused: 5,
+  /** The link is bonded but the dongle has not approved this phone (approval gate firmware): only the APPROVAL frame is served. */
+  NotApproved: 6,
 } as const;
 export type BleStatusCode = (typeof BleStatus)[keyof typeof BleStatus];
 
@@ -48,6 +50,11 @@ export const HELLO_STATE_CONFIRM_PENDING = 0x20;
 export const HELLO_STATE_HEADLESS = 0x40;
 /** Firmware `PL_BLE_HELLO_PHONE_INITIATED`: always set by firmware with phone-initiated pairing, so a clear `confirmOk` there means cooldown. */
 export const HELLO_STATE_PHONE_INITIATED = 0x80;
+
+/** Hello byte 7 (reserved before the approval gate): bit 0, this firmware gates commands on an approval, not on the bond. */
+export const HELLO_FLAG_APPROVAL_GATE = 0x01;
+/** Hello byte 7 bit 1: this link is encrypted and bonded but not approved. */
+export const HELLO_FLAG_BONDED_UNAPPROVED = 0x02;
 
 export interface Hello {
   proto: number;
@@ -72,6 +79,10 @@ export interface Hello {
   /** Connection interval in ms, 0 when the firmware does not know. */
   intervalMs: number;
   latency: number;
+  /** Approval gate firmware (hello byte 7 bit 0): the phone must be approved on the dongle before any command. */
+  gate: boolean;
+  /** This link is bonded but not approved (byte 7 bit 1). */
+  bondedUnapproved: boolean;
 }
 
 /** Decodes the 8-byte `hello` characteristic. Returns null when it is too short. */
@@ -91,6 +102,8 @@ export function decodeHello(view: DataView): Hello | null {
     phoneInitiated: (state & HELLO_STATE_PHONE_INITIATED) !== 0,
     intervalMs: view.getUint16(4, true) * 1.25,
     latency: view.getUint8(6),
+    gate: (view.getUint8(7) & HELLO_FLAG_APPROVAL_GATE) !== 0,
+    bondedUnapproved: (view.getUint8(7) & HELLO_FLAG_BONDED_UNAPPROVED) !== 0,
   };
 }
 
