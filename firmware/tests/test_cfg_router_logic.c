@@ -44,6 +44,13 @@ static void test_decide(void) {
         {PL_CFG_REQ_GET_BACKUP, PL_CFG_ACT_GET_BACKUP},   {PL_CFG_REQ_GET_OP_STATUS, PL_CFG_ACT_GET_OP_STATUS},
         {PL_CFG_REQ_GET_TELEMETRY, PL_CFG_ACT_GET_TELEMETRY},
     };
+    // l838.22.17: the BLE-local APPROVAL request is never a router request, over any transport.
+    for (int d = 0; d < 2; d++) {
+        for (int e = 0; e < 2; e++) {
+            assert(dec(PL_CFG_REQ_BLE_APPROVAL, d ? PL_CFG_DIR_IN : PL_CFG_DIR_OUT, 0, 8, e) == PL_CFG_ACT_STALL);
+            assert(dec(PL_CFG_REQ_BLE_APPROVAL, d ? PL_CFG_DIR_IN : PL_CFG_DIR_OUT, 1, 0, e) == PL_CFG_ACT_STALL);
+        }
+    }
     for (unsigned i = 0; i < sizeof(in) / sizeof(in[0]); i++) {
         assert(dec(in[i].r, PL_CFG_DIR_IN, PL_TELEMETRY_PAGE_HOME, 64, true) == in[i].a);
         assert(dec(in[i].r, PL_CFG_DIR_OUT, PL_TELEMETRY_PAGE_HOME, 64, true) == PL_CFG_ACT_STALL);

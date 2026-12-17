@@ -24,7 +24,13 @@
 #include "cfg_router_logic.h" // pl_cfg_dir_t
 
 #define PL_BLE_PROTO 1
+// Phones that may be APPROVED (l838.22.17). The bond table holds more: see PL_BLE_BOND_TABLE.
 #define PL_BLE_PHONE_MAX 4
+// le_device_db entries (btstack_config.h NVM_NUM_DEVICE_DB_ENTRIES, pinned by a static
+// assert in ble_control.c): PL_BLE_PHONE_MAX approved + at most one unapproved + one
+// spare, because BTstack's le_device_db_add EVICTS the least-recently-used entry when
+// the table is full, and a stranger's bond must never evict an approved phone.
+#define PL_BLE_BOND_TABLE 6
 
 // One LE Data Length PDU: 251 - 4 (L2CAP) - 3 (ATT).
 #define PL_BLE_MAX_FRAG 244
@@ -44,6 +50,7 @@ typedef enum {
     PL_BLE_ST_USB_ONLY = 3, // refused over BLE by policy
     PL_BLE_ST_BAD_FRAME = 4,
     PL_BLE_ST_REFUSED = 5,  // refused for now by device state (op 27 guard); retry later
+    PL_BLE_ST_NOT_APPROVED = 6, // the link is bonded but the dongle has not approved this phone (l838.22.17)
 } pl_ble_status_t;
 
 // An OUT reassembly that has seen no fragment for this long is dropped. Must stay
@@ -299,6 +306,11 @@ static inline bool pl_ble_tx_expired(const pl_ble_tx_t *tx, uint64_t now_us) {
 #define PL_BLE_HELLO_HEADLESS (1u << 6)        // the confirm is "press the button" (else the screen)
 #define PL_BLE_HELLO_PHONE_INITIATED (1u << 7) // firmware with phone-initiated pairing: always set, so a clear confirm_ok means cooldown, not old firmware
 
+// hello byte 7 (l838.22.17, design 2026-12-17-phone-pairing-approval-gate.md 4). Byte 3's
+// BONDED still means "this link may use RPC", i.e. bonded AND approved.
+#define PL_BLE_HELLO7_APPROVAL_GATE (1u << 0)      // firmware that gates commands on an approval, not on the bond
+#define PL_BLE_HELLO7_BONDED_UNAPPROVED (1u << 1)  // this link is encrypted and bonded but not approved
+
 static inline uint16_t pl_ble_max_frag(uint16_t att_mtu) {
     if (att_mtu < 23) {
         return PL_BLE_MIN_FRAG;
@@ -308,10 +320,11 @@ static inline uint16_t pl_ble_max_frag(uint16_t att_mtu) {
 }
 
 // byte 0 ble_proto, 1-2 max_frag, 3 state bits, 4-5 current connection interval in
-// 1.25 ms units (0 = unknown), 6 peripheral latency, 7 reserved. Bytes 4-6 let the
-// web pace its polling on a slow link (design extension, l838.3).
+// 1.25 ms units (0 = unknown), 6 peripheral latency, 7 approval flags (PL_BLE_HELLO7_*).
+// Bytes 4-6 let the web pace its polling on a slow link (design extension, l838.3).
 static inline void pl_ble_hello_encode(
-    uint8_t out[PL_BLE_HELLO_LEN], uint16_t att_mtu, uint8_t state, uint16_t interval_units, uint8_t latency
+    uint8_t out[PL_BLE_HELLO_LEN], uint16_t att_mtu, uint8_t state, uint16_t interval_units, uint8_t latency,
+    uint8_t approval_flags
 ) {
     uint16_t mf = pl_ble_max_frag(att_mtu);
     out[0] = PL_BLE_PROTO;
@@ -321,20 +334,41 @@ static inline void pl_ble_hello_encode(
     out[4] = (uint8_t)(interval_units & 0xFFu);
     out[5] = (uint8_t)(interval_units >> 8);
     out[6] = latency;
-    out[7] = 0;
+    out[7] = approval_flags;
 }
 
-// May this link use rpc_in / rpc_out? Encrypted (security level >= 2) AND bonded,
-// or the temporary dev flag. A link that is merely encrypted (an unbonded Just
-// Works session) is NOT enough: bonding is what the l838.4 window controls.
-//
-// Bead l838.22.11: BTstack does not hold an SC Just Works pairing for the dongle's
-// confirm (the bond is stored at SMP completion), so `unapproved` gates the link
-// in the application: true from the moment a held confirm begins until it is
-// accepted (or the link ends). An unapproved link is never authorised, however
-// encrypted and bonded it looks.
-static inline bool pl_ble_link_authorised(bool encrypted, bool bonded, bool dev_open, bool unapproved) {
-    return dev_open || (encrypted && bonded && !unapproved);
+// May this link carry ATT writes to rpc_in / the rpc_out CCC? Encrypted (security level
+// >= 2) AND bonded, or the temporary dev flag. A link that is merely encrypted (an
+// unbonded Just Works session) is NOT enough. l838.22.17: the ATT layer never refuses an
+// encrypted bonded link (a refused CCC write hung the web page); refusal is a frame
+// status, so this is the whole ATT gate.
+static inline bool pl_ble_link_usable(bool encrypted, bool bonded, bool dev_open) {
+    return dev_open || (encrypted && bonded);
+}
+
+// May this link use the RPC (every frame but APPROVAL)? Usable AND approved: the
+// approval is the persisted per-bond authorized byte, set only by a press on the dongle
+// (or an op 28 window), cleared by BTstack on any re-pair (l838.22.17).
+static inline bool pl_ble_link_authorised(bool encrypted, bool bonded, bool dev_open, bool approved) {
+    return dev_open || (encrypted && bonded && approved);
+}
+
+// What the frame layer does with a request on a usable link, BEFORE the router: only
+// the BLE-local APPROVAL frame is served unapproved; everything else, GET_INFO included
+// (version, headphone names, library), is answered NOT_APPROVED and never reaches the
+// router, a mailbox claim or the host lease.
+#define PL_BLE_REQ_APPROVAL PL_CFG_REQ_BLE_APPROVAL // BLE-local, never routed, never USB
+typedef enum {
+    PL_BLE_FRAME_ROUTE = 0,   // to pl_cfg_route
+    PL_BLE_FRAME_APPROVAL,    // handled in ble_control.c
+    PL_BLE_FRAME_NOT_APPROVED // status 6
+} pl_ble_frame_class_t;
+
+static inline pl_ble_frame_class_t pl_ble_frame_classify(bool approved, uint8_t request) {
+    if (request == PL_BLE_REQ_APPROVAL) {
+        return PL_BLE_FRAME_APPROVAL;
+    }
+    return approved ? PL_BLE_FRAME_ROUTE : PL_BLE_FRAME_NOT_APPROVED;
 }
 
 // --- 4. advertising ---------------------------------------------------------------
@@ -723,13 +757,14 @@ static inline uint32_t pl_ble_rtt_pct(const pl_ble_rtt_t *r, uint32_t pct) {
     return t[k - 1];
 }
 
-// --- 6. authorisation window and link watchdog (bead pico-link-l838.4) --------------
+// --- 6. pre-approval window and link watchdog (beads l838.4, l838.22.17) ------------------
 //
-// Design section 5: new bonds are accepted only while a 60 s pre-approval window (host op 28)
-// is open, at most PL_BLE_PHONE_MAX phones, and the window closes after the first
-// bond. l838.3 review (I1): no link may sit in the radio unauthorised, so a link
-// that is not encrypted AND bonded within a few seconds is dropped, a declined
-// pairing drops it at once, and a bonded phone that goes silent is dropped too.
+// Design 2026-12-17-phone-pairing-approval-gate.md. Pairing is Just Works and BTstack
+// completes it on its own; whether a bonded phone may COMMAND the dongle is the
+// separate persisted approved flag. The 60 s window (host op 28) is a PRE-approval: a
+// bond completed, or an approval requested, inside it is approved with no press. No
+// link may sit in the radio unauthorised for long: an unbonded link goes after a few
+// seconds, a bonded-but-unapproved link 60 s after its last approval request ended.
 
 #define PL_BLE_WINDOW_US 60000000ull
 // An unauthorised link is dropped after this long ...
@@ -740,6 +775,11 @@ static inline uint32_t pl_ble_rtt_pct(const pl_ble_rtt_t *r, uint32_t pct) {
 // A bonded, authorised phone that sends no request for this long is dropped (the
 // web polls at 5 Hz; a page that is open but not polling is gone).
 #define PL_BLE_IDLE_LIMIT_US 90000000ull
+// A bonded but UNAPPROVED link is kept while an approval request is pending and
+// dropped this long after the last request ended (or after the bond completed, with
+// no request), so a stranger cannot hold the single LE connection. A reconnect needs no
+// OS dialog: the bond is kept.
+#define PL_BLE_UNAPPROVED_LIMIT_US 60000000ull
 
 typedef struct {
     bool open;
@@ -765,56 +805,70 @@ static inline bool pl_ble_window_tick(pl_ble_window_t *w, uint64_t now_us) {
     return false;
 }
 
-// A pre-approval window is refused with every slot taken: no silent eviction.
-static inline bool pl_ble_can_open_window(uint8_t bonded_count) {
-    return bonded_count < PL_BLE_PHONE_MAX;
+// A pre-approval window is refused with every approved slot taken: no silent eviction.
+// (`approved_count` counts approved phones only.)
+static inline bool pl_ble_can_open_window(uint8_t approved_count) {
+    return approved_count < PL_BLE_PHONE_MAX;
 }
 
+// SM_EVENT_PAIRING_STARTED, design 3 "Slot rule". Pairing itself is never held; this only
+// decides whether SMP may proceed and which bond the table must give up first.
 typedef enum {
-    PL_BLE_PAIR_ACCEPT = 0,         // window open: confirm at once
-    PL_BLE_PAIR_PENDING,            // hold the confirm for a human on the dongle (l838.22.3)
-    PL_BLE_PAIR_DECLINE_OFF,        // Phone control off
-    PL_BLE_PAIR_DECLINE_COOLDOWN,   // too many recent failed requests: no prompt
-    PL_BLE_PAIR_DECLINE_FULL,       // every slot taken
-    PL_BLE_PAIR_DECLINE_OTHER_LINK, // request is for a refused second link, not the live one
-} pl_ble_pair_decision_t;
+    PL_BLE_START_ACCEPT = 0,           // let SMP run (and complete) on its own
+    PL_BLE_START_REPLACE_UNAPPROVED,   // as ACCEPT, after deleting the one other unapproved bond
+    PL_BLE_START_DECLINE_OFF,          // Phone control off: disconnect
+    PL_BLE_START_DECLINE_COOLDOWN,     // an unknown identity during the cooldown: disconnect
+    PL_BLE_START_DECLINE_FULL,         // an unknown identity with every approved slot taken: disconnect
+    PL_BLE_START_DECLINE_OTHER_LINK,   // not the live link
+} pl_ble_pair_start_t;
 
-// The Just Works request, design 2026-12-17 4.2, first match wins. Only the live
-// link (s_con) may ever pair: a refused second link that is still up for a moment
-// must not be confirmed. `known_identity`: the phone resolves to an already-bonded
-// slot (it lost its key and re-pairs): it is held and gated like a new phone, but
-// it already owns a slot, so it is never counted twice against PL_BLE_PHONE_MAX.
-static inline pl_ble_pair_decision_t pl_ble_pair_decide(
-    bool is_live_link, bool enabled, bool window_open, uint8_t bonded_count, bool cooldown_active,
-    bool known_identity
+// `known_identity`: the phone resolves to an existing bond slot (it re-pairs: the slot is
+// reused and BTstack clears its authorized byte, so it needs a fresh press). It is never
+// FULL or in cooldown, and it never adds an entry. `other_unapproved`: an unapproved bond
+// exists in a slot that is not this phone's, so at most one unapproved bond survives.
+// `window_open`: a pre-approval window admits a stranger through a cooldown.
+static inline pl_ble_pair_start_t pl_ble_pair_start_decide(
+    bool is_live_link, bool enabled, bool window_open, uint8_t approved_count, bool other_unapproved,
+    bool cooldown_active, bool known_identity
 ) {
     if (!is_live_link) {
-        return PL_BLE_PAIR_DECLINE_OTHER_LINK;
+        return PL_BLE_START_DECLINE_OTHER_LINK;
     }
     if (!enabled) {
-        return PL_BLE_PAIR_DECLINE_OFF;
+        return PL_BLE_START_DECLINE_OFF;
     }
-    if (!known_identity && bonded_count >= PL_BLE_PHONE_MAX) {
-        return PL_BLE_PAIR_DECLINE_FULL;
+    if (!known_identity) {
+        if (approved_count >= PL_BLE_PHONE_MAX) {
+            return PL_BLE_START_DECLINE_FULL;
+        }
+        if (cooldown_active && !window_open) {
+            return PL_BLE_START_DECLINE_COOLDOWN;
+        }
     }
-    if (window_open) {
-        return PL_BLE_PAIR_ACCEPT;
-    }
-    return cooldown_active ? PL_BLE_PAIR_DECLINE_COOLDOWN : PL_BLE_PAIR_PENDING;
+    return other_unapproved ? PL_BLE_START_REPLACE_UNAPPROVED : PL_BLE_START_ACCEPT;
 }
 
-// hello CONFIRM_OK: a new phone can pair now with a confirm on the dongle.
-static inline bool pl_ble_confirm_ok(bool enabled, uint8_t bonded_count, bool cooldown_active) {
-    return enabled && bonded_count < PL_BLE_PHONE_MAX && !cooldown_active;
+// The free-entry invariant that keeps BTstack from evicting an approved phone: with
+// `approved` approved bonds and `unapproved` unapproved ones, after the replace rule has
+// run, the table still has an empty entry for the add. Pinned by a host test over every
+// state the rules above can reach.
+static inline bool pl_ble_table_has_free_entry(uint8_t approved, uint8_t unapproved, bool replacing) {
+    unsigned used = (unsigned)approved + (replacing ? 0u : unapproved);
+    return used < (unsigned)PL_BLE_BOND_TABLE; // the add finds an empty entry: nothing is evicted
+}
+
+// hello CONFIRM_OK: a new phone can pair now (and then ask for approval).
+static inline bool pl_ble_confirm_ok(bool enabled, uint8_t approved_count, bool cooldown_active) {
+    return enabled && approved_count < PL_BLE_PHONE_MAX && !cooldown_active;
 }
 
 // Whether to send an SMP Security Request when a link comes up. Android's Chrome
 // does not start pairing itself until a protected ATT access, which its Web
 // Bluetooth flow may never make, so the dongle asks whenever a pairing could
-// succeed: the window is open, or a confirm is possible. Phone control off, full
-// slots and a cooldown never ask, so an unknown phone is not prompted.
-static inline bool pl_ble_should_request_pairing(bool enabled, bool window_open, uint8_t bonded_count, bool cooldown_active) {
-    return enabled && bonded_count < PL_BLE_PHONE_MAX && (window_open || !cooldown_active);
+// succeed: the window is open, or a pairing is possible. Phone control off, every
+// approved slot taken and a cooldown never ask, so an unknown phone is not prompted.
+static inline bool pl_ble_should_request_pairing(bool enabled, bool window_open, uint8_t approved_count, bool cooldown_active) {
+    return enabled && approved_count < PL_BLE_PHONE_MAX && (window_open || !cooldown_active);
 }
 
 // An MTU exchange result applies only to the live link.
@@ -824,21 +878,45 @@ static inline bool pl_ble_mtu_applies(bool is_live_link) {
 
 typedef enum {
     PL_BLE_LINK_KEEP = 0,
-    PL_BLE_LINK_DROP_UNAUTH,
+    PL_BLE_LINK_DROP_UNAUTH, // not bonded in time
+    PL_BLE_LINK_DROP_UNAPPROVED, // bonded, never (or no longer) asking for approval
     PL_BLE_LINK_DROP_IDLE,
 } pl_ble_link_verdict_t;
 
-// `unauth_since_us`: connect time, or the pairing start if later. `last_active_us`:
-// connect time, or the last request. Only one clock is consulted, by authorisation.
+typedef enum {
+    PL_BLE_CLASS_UNBONDED = 0, // not encrypted+bonded yet
+    PL_BLE_CLASS_UNAPPROVED,   // encrypted+bonded, not approved
+    PL_BLE_CLASS_APPROVED,
+} pl_ble_link_class_t;
+
+static inline pl_ble_link_class_t pl_ble_link_class(bool usable, bool approved) {
+    return !usable ? PL_BLE_CLASS_UNBONDED : (approved ? PL_BLE_CLASS_APPROVED : PL_BLE_CLASS_UNAPPROVED);
+}
+
+// `since_us`: for an unbonded link the connect time, or the pairing start / pairing
+// complete if later; for an unapproved link the bond completion or the end of the last
+// approval request. `last_active_us`: connect time, or the last request. A pending
+// approval request keeps an unapproved link. One clock is consulted, by class.
 static inline pl_ble_link_verdict_t pl_ble_link_verdict(
-    bool authorised, bool pairing, uint64_t unauth_since_us, uint64_t last_active_us, uint64_t now_us
+    pl_ble_link_class_t cls, bool pairing, bool request_pending, uint64_t since_us, uint64_t last_active_us,
+    uint64_t now_us
 ) {
-    if (!authorised) {
+    switch (cls) {
+    case PL_BLE_CLASS_UNBONDED: {
         uint64_t limit = pairing ? PL_BLE_PAIRING_LIMIT_US : PL_BLE_UNAUTH_LIMIT_US;
-        return (now_us >= unauth_since_us && now_us - unauth_since_us > limit) ? PL_BLE_LINK_DROP_UNAUTH : PL_BLE_LINK_KEEP;
+        return (now_us >= since_us && now_us - since_us > limit) ? PL_BLE_LINK_DROP_UNAUTH : PL_BLE_LINK_KEEP;
     }
-    return (now_us >= last_active_us && now_us - last_active_us > PL_BLE_IDLE_LIMIT_US) ? PL_BLE_LINK_DROP_IDLE
-                                                                                      : PL_BLE_LINK_KEEP;
+    case PL_BLE_CLASS_UNAPPROVED:
+        if (request_pending) {
+            return PL_BLE_LINK_KEEP;
+        }
+        return (now_us >= since_us && now_us - since_us > PL_BLE_UNAPPROVED_LIMIT_US) ? PL_BLE_LINK_DROP_UNAPPROVED
+                                                                                   : PL_BLE_LINK_KEEP;
+    case PL_BLE_CLASS_APPROVED:
+    default:
+        return (now_us >= last_active_us && now_us - last_active_us > PL_BLE_IDLE_LIMIT_US) ? PL_BLE_LINK_DROP_IDLE
+                                                                                          : PL_BLE_LINK_KEEP;
+    }
 }
 
 // A second LE connection while one is up is refused, never allowed to overwrite
@@ -849,17 +927,18 @@ static inline bool pl_ble_accept_connection(bool have_connection) {
 
 // --- 7. held confirm, rate limit (bead pico-link-l838.22.3) -----------------------
 //
-// Design 2026-12-17 2 to 4. A new phone pairs from the phone: SMP's Just Works
-// confirm is HELD for up to PL_BLE_CONFIRM_US while a human answers on the dongle
-// (the button on a headless board, a modal on a screen board). Each request has a
-// generation (1..255, 0 = none); an answer is honoured only for the generation it
-// was shown for, so a late press for request N never accepts request N+1.
+// Design 2026-12-17-phone-pairing-approval-gate.md. A phone asks for approval with an
+// APPROVAL request; the hold lasts up to PL_BLE_CONFIRM_US while a human answers on the
+// dongle (the button on a headless board, a modal on a screen board). SMP is never
+// held. Each request has a generation (1..255, 0 = none); an answer is honoured only
+// for the generation it was shown for, so a late press for request N never approves
+// request N+1.
 
-#define PL_BLE_CONFIRM_US 15000000ull
-// Rate limit (design 4.3): the first two consecutive failures are free, from the
-// third a cooldown of 60 s that doubles per further failure up to 10 min. An
+#define PL_BLE_CONFIRM_US 30000000ull
+// Rate limit (design 3): the first three consecutive failures are free, from the
+// fourth a cooldown of 60 s that doubles per further failure up to 10 min. An
 // accept, an op 28 window, or 10 min with no request resets the count.
-#define PL_BLE_COOLDOWN_FREE 2u
+#define PL_BLE_COOLDOWN_FREE 3u
 #define PL_BLE_COOLDOWN_FIRST_US 60000000ull
 #define PL_BLE_COOLDOWN_MAX_US 600000000ull
 #define PL_BLE_COOLDOWN_QUIET_US 600000000ull
@@ -880,7 +959,7 @@ static inline void pl_ble_cooldown_reset(pl_ble_cooldown_t *c) {
     c->last_us = 0;
 }
 
-// A request ended without an accept. From the third consecutive failure the
+// A request ended without an accept. From the fourth consecutive failure the
 // cooldown is 60 s, 120 s, 240 s, 480 s, then 600 s.
 static inline void pl_ble_cooldown_fail(pl_ble_cooldown_t *c, uint64_t now_us) {
     if (c->fails < 255u) {
@@ -953,54 +1032,161 @@ static inline uint32_t pl_ble_confirm_req_pack(uint8_t gen, bool accept) {
     return PL_BLE_CONFIRM_REQ_VALID | (accept ? 0x100u : 0u) | gen;
 }
 
-// --- 7b. bond cleanup for a pairing that was never approved (bead l838.22.11) ----------
-//
-// The SMP bond exists (le_device_db slot, keys in the TLV bank) as soon as pairing
-// completes, before anyone pressed the dongle's button. Whatever ends that without
-// an accept must remove it, or a stranger keeps a slot and is authorised later
-// without approval. The hold itself is application gating plus this removal.
+// --- 7b. approval request, status, link end (bead l838.22.17) ---------------------------
+
+// APPROVAL frame (request 0x40), IN, wValue below. Reply: 8 bytes.
+#define PL_BLE_APPROVAL_STATUS 0u
+#define PL_BLE_APPROVAL_REQUEST 1u
+#define PL_BLE_APPROVAL_CANCEL 2u
+#define PL_BLE_APPROVAL_REPLY_LEN 8
+#define PL_BLE_APPROVAL_FLAG_HEADLESS (1u << 0)
 
 typedef enum {
+    PL_BLE_APR_APPROVED = 0,
+    PL_BLE_APR_IDLE = 1,
+    PL_BLE_APR_PENDING = 2,
+    PL_BLE_APR_DECLINED = 3,
+    PL_BLE_APR_TIMED_OUT = 4,
+    PL_BLE_APR_COOLDOWN = 5,
+    PL_BLE_APR_OFF = 6,
+    PL_BLE_APR_FULL = 7,
+} pl_ble_apr_state_t;
+
+// How this link's last request ended (reported until the next one starts).
+typedef enum {
+    PL_BLE_OUT_NONE = 0, // none yet, or cancelled by the phone
+    PL_BLE_OUT_DECLINED, // ignored on the dongle
+    PL_BLE_OUT_TIMED_OUT,
+} pl_ble_outcome_t;
+
+typedef enum {
+    PL_BLE_REQ_ST_OFF = 0,      // Phone control off
+    PL_BLE_REQ_ST_APPROVED,     // already approved: nothing to do
+    PL_BLE_REQ_ST_PENDING,      // a request is already pending: a no-op, never extended
+    PL_BLE_REQ_ST_PRE_APPROVE,  // the window is open: approve now with no press
+    PL_BLE_REQ_ST_FULL,         // every approved slot is taken
+    PL_BLE_REQ_ST_COOLDOWN,     // too many recent failed requests
+    PL_BLE_REQ_ST_START,        // start the hold
+} pl_ble_req_decision_t;
+
+// An APPROVAL request, first match wins. The window pre-approves through FULL's
+// neighbour rows but never through OFF; FULL beats COOLDOWN (an approved slot must be
+// freed first, waiting does not help).
+static inline pl_ble_req_decision_t pl_ble_approval_request_decide(
+    bool enabled, bool approved, bool pending, bool window_open, uint8_t approved_count, bool cooldown_active
+) {
+    if (!enabled) {
+        return PL_BLE_REQ_ST_OFF;
+    }
+    if (approved) {
+        return PL_BLE_REQ_ST_APPROVED;
+    }
+    if (pending) {
+        return PL_BLE_REQ_ST_PENDING;
+    }
+    if (approved_count >= PL_BLE_PHONE_MAX) {
+        return PL_BLE_REQ_ST_FULL;
+    }
+    if (window_open) {
+        return PL_BLE_REQ_ST_PRE_APPROVE;
+    }
+    return cooldown_active ? PL_BLE_REQ_ST_COOLDOWN : PL_BLE_REQ_ST_START;
+}
+
+// The state an APPROVAL status reply reports.
+static inline pl_ble_apr_state_t pl_ble_approval_state(
+    bool enabled, bool approved, bool pending, bool cooldown_active, bool full, pl_ble_outcome_t outcome
+) {
+    if (!enabled) {
+        return PL_BLE_APR_OFF;
+    }
+    if (approved) {
+        return PL_BLE_APR_APPROVED;
+    }
+    if (pending) {
+        return PL_BLE_APR_PENDING;
+    }
+    if (cooldown_active) {
+        return PL_BLE_APR_COOLDOWN;
+    }
+    if (full) {
+        return PL_BLE_APR_FULL;
+    }
+    if (outcome == PL_BLE_OUT_DECLINED) {
+        return PL_BLE_APR_DECLINED;
+    }
+    if (outcome == PL_BLE_OUT_TIMED_OUT) {
+        return PL_BLE_APR_TIMED_OUT;
+    }
+    return PL_BLE_APR_IDLE;
+}
+
+// 8 bytes: state, flags, remaining ms u16 (pending: the hold left; else 0), gen u8 (the
+// latest generation handed out on this dongle), cooldown seconds left u16, reserved.
+static inline void pl_ble_approval_reply_encode(
+    uint8_t out[PL_BLE_APPROVAL_REPLY_LEN], pl_ble_apr_state_t state, bool headless, uint32_t remaining_ms, uint8_t gen,
+    uint32_t cooldown_s
+) {
+    uint16_t rem = remaining_ms > 0xFFFFu ? 0xFFFFu : (uint16_t)remaining_ms;
+    uint16_t cd = cooldown_s > 0xFFFFu ? 0xFFFFu : (uint16_t)cooldown_s;
+    out[0] = (uint8_t)state;
+    out[1] = headless ? PL_BLE_APPROVAL_FLAG_HEADLESS : 0u;
+    out[2] = (uint8_t)(rem & 0xFFu);
+    out[3] = (uint8_t)(rem >> 8);
+    out[4] = gen;
+    out[5] = (uint8_t)(cd & 0xFFu);
+    out[6] = (uint8_t)(cd >> 8);
+    out[7] = 0;
+}
+
+// Cooldown seconds left, rounded up (0 when none runs).
+static inline uint32_t pl_ble_cooldown_left_s(const pl_ble_cooldown_t *c, uint64_t now_us) {
+    if (!pl_ble_cooldown_active(c, now_us)) {
+        return 0;
+    }
+    return (uint32_t)((c->until_us - now_us + 999999ull) / 1000000ull);
+}
+
+// A link ended. It counts as ONE failure for the rate limit when it carried an unknown
+// bond (created by pairing on this link, never approved) and no approval request was
+// ever made on it: a stranger that pairs and goes away. A request that ends without an
+// accept is counted by the request itself.
+static inline bool pl_ble_link_end_is_failure(bool new_unapproved_bond, bool ever_requested, bool approved_now) {
+    return new_unapproved_bond && !ever_requested && !approved_now;
+}
+
+// SM_EVENT_PAIRING_COMPLETE for the live link. `declined_at_start`: PAIRING_STARTED
+// decided to refuse this pairing (BTstack still stores an SC Just Works bond at
+// completion, so the backstop removes it). Never removes anything else: an unapproved
+// bond is kept, that is the model.
+typedef enum {
     PL_BLE_BOND_NONE = 0, // no bond was created (pairing failed): nothing to do
-    PL_BLE_BOND_KEEP,     // approved (accept, open window, dev flag): the bond stays
-    PL_BLE_BOND_REMOVE,   // never approved: remove the slot, then disconnect
-    PL_BLE_BOND_WAIT,     // pairing done, the confirm is still held: decide at its end
+    PL_BLE_BOND_KEEP,     // the bond stays (approved or unapproved)
+    PL_BLE_BOND_REMOVE,   // the pairing was refused at its start: remove the slot, disconnect
 } pl_ble_bond_verdict_t;
 
-// SM_EVENT_PAIRING_COMPLETE for the live link. `approved` = a window/dev accept
-// or a confirm accept already happened for this pairing; `window_open` = the 60 s
-// window is open now; `confirm_active` = the held confirm is still waiting.
-static inline pl_ble_bond_verdict_t pl_ble_pairing_complete_verdict(
-    bool success, bool approved, bool window_open, bool confirm_active
-) {
+static inline pl_ble_bond_verdict_t pl_ble_pairing_complete_verdict(bool success, bool declined_at_start, bool slot_was_approved) {
     if (!success) {
         return PL_BLE_BOND_NONE;
     }
-    if (approved || window_open) {
-        return PL_BLE_BOND_KEEP;
-    }
-    return confirm_active ? PL_BLE_BOND_WAIT : PL_BLE_BOND_REMOVE;
-}
-
-// How a held confirm ended. Only an accept keeps the bond; timeout, ignore,
-// supersede/abandon, disconnect during the hold and phone control Off all remove it.
-static inline bool pl_ble_end_keeps_bond(bool accepted) {
-    return accepted;
+    // A declined re-pair of an APPROVED phone (Phone control Off) must never delete that
+    // phone's slot: the old bond stays, the declined pairing just ends with the disconnect.
+    return (declined_at_start && !slot_was_approved) ? PL_BLE_BOND_REMOVE : PL_BLE_BOND_KEEP;
 }
 
 // Why a request ended without an accept (debug counters and logs).
 typedef enum {
     PL_BLE_END_IGNORED = 0, // declined on the dongle
-    PL_BLE_END_TIMEOUT,     // the 15 s ran out
+    PL_BLE_END_TIMEOUT,     // the 30 s ran out
     PL_BLE_END_ABANDONED,   // the phone dropped the link or SMP failed before any answer
-    PL_BLE_END_OFF,         // Phone control off or forget-all (S2)
+    PL_BLE_END_OFF,         // Phone control off or forget (S2)
+    PL_BLE_END_CANCELLED,   // the phone sent cancel
 } pl_ble_end_t;
 
-// Key risk of the design (proof item 2): does Android abandon a held Just Works
-// confirm before 15 s? Counted per request, with the elapsed time of each
-// abandonment, for the debug-remote BLESTAT line.
+// Per request counters, with the elapsed time of each abandonment, for the
+// debug-remote BLESTAT line.
 typedef struct {
-    uint32_t started, accepted, ignored, timeouts, abandoned, off, stale_answers, cooldown_declines;
+    uint32_t started, accepted, ignored, timeouts, abandoned, off, stale_answers, cooldown_declines, cancelled;
     uint32_t abandoned_last_ms; // elapsed of the latest abandonment
     uint32_t abandoned_min_ms;  // shortest abandonment seen (0xFFFFFFFF = none)
     uint32_t accepted_last_ms;  // elapsed of the latest accept
@@ -1042,6 +1228,9 @@ static inline void pl_ble_confirm_stats_end(pl_ble_confirm_stats_t *s, pl_ble_en
         break;
     case PL_BLE_END_OFF:
         s->off++;
+        break;
+    case PL_BLE_END_CANCELLED:
+        s->cancelled++;
         break;
     }
 }

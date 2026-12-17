@@ -199,17 +199,27 @@ static void test_tx(void) {
 
 static void test_hello_gate_adv(void) {
     uint8_t h[PL_BLE_HELLO_LEN];
-    pl_ble_hello_encode(h, 517, PL_BLE_HELLO_BONDED | PL_BLE_HELLO_SLOTS_FULL, 300, 4);
+    pl_ble_hello_encode(h, 517, PL_BLE_HELLO_BONDED | PL_BLE_HELLO_SLOTS_FULL, 300, 4, 0);
     assert(h[0] == 1 && h[1] == 244 && h[2] == 0 && h[3] == 5 && h[4] == (300 & 0xFF) && h[5] == (300 >> 8) && h[6] == 4 && h[7] == 0);
-    pl_ble_hello_encode(h, 23, 0, 0, 0);
+    pl_ble_hello_encode(h, 23, 0, 0, 0, 0);
     assert(h[1] == 20);
-    pl_ble_hello_encode(h, 100, 0, 0, 0);
+    pl_ble_hello_encode(h, 100, 0, 0, 0, 0);
     assert(h[1] == 97);
-    // Security gate: encrypted AND bonded, or dev flag.
-    assert(!pl_ble_link_authorised(false, false, false, false));
-    assert(!pl_ble_link_authorised(true, false, false, false)); // encrypted but not bonded
-    assert(!pl_ble_link_authorised(false, true, false, false));
-    assert(pl_ble_link_authorised(true, true, false, false));
+    // l838.22.17: byte 7 carries the approval flags; the proto version is NOT bumped.
+    pl_ble_hello_encode(h, 100, 0, 0, 0, PL_BLE_HELLO7_APPROVAL_GATE | PL_BLE_HELLO7_BONDED_UNAPPROVED);
+    assert(h[7] == 3 && PL_BLE_HELLO7_APPROVAL_GATE == 1 && PL_BLE_HELLO7_BONDED_UNAPPROVED == 2 && h[0] == 1 && PL_BLE_PROTO == 1);
+    // ATT gate (usable): encrypted AND bonded, or dev flag. Approval is not part of it.
+    assert(!pl_ble_link_usable(false, false, false));
+    assert(!pl_ble_link_usable(true, false, false)); // encrypted but not bonded
+    assert(!pl_ble_link_usable(false, true, false));
+    assert(pl_ble_link_usable(true, true, false));
+    assert(pl_ble_link_usable(false, false, true));
+    // RPC gate (authorised): usable AND approved, or dev flag.
+    assert(!pl_ble_link_authorised(false, false, false, true));
+    assert(!pl_ble_link_authorised(true, false, false, true));
+    assert(!pl_ble_link_authorised(false, true, false, true));
+    assert(!pl_ble_link_authorised(true, true, false, false)); // bonded, not approved
+    assert(pl_ble_link_authorised(true, true, false, true));
     assert(pl_ble_link_authorised(false, false, true, false));
     // Advertising.
     // l838.22.3: advertise whenever Phone control is on, bonded or not.
@@ -438,7 +448,7 @@ static void test_hello_slowed(void) {
     pl_ble_params_t p; fresh(&p, 36);
     (void)pl_ble_params_tick(&p, T0, true, true);
     uint8_t st = PL_BLE_HELLO_BONDED | (pl_ble_params_slowed(&p) ? PL_BLE_HELLO_SLOWED : 0);
-    pl_ble_hello_encode(h, 247, st, 300, 0);
+    pl_ble_hello_encode(h, 247, st, 300, 0, 0);
     assert(h[3] == 0x09 && PL_BLE_HELLO_SLOWED == 8 && h[6] == 0);
 }
 
@@ -514,25 +524,33 @@ static void test_window_and_policy(void) {
 }
 
 static void test_link_watchdog(void) {
-    // Unauthorised: kept for the limit, dropped past it.
-    assert(pl_ble_link_verdict(false, false, T0, T0, T0 + PL_BLE_UNAUTH_LIMIT_US) == PL_BLE_LINK_KEEP);
-    assert(pl_ble_link_verdict(false, false, T0, T0, T0 + PL_BLE_UNAUTH_LIMIT_US + 1) == PL_BLE_LINK_DROP_UNAUTH);
+    const pl_ble_link_class_t UB = PL_BLE_CLASS_UNBONDED, UA = PL_BLE_CLASS_UNAPPROVED, AP = PL_BLE_CLASS_APPROVED;
+    assert(pl_ble_link_class(false, false) == UB && pl_ble_link_class(false, true) == UB);
+    assert(pl_ble_link_class(true, false) == UA && pl_ble_link_class(true, true) == AP);
+    // Unbonded: kept for the limit, dropped past it.
+    assert(pl_ble_link_verdict(UB, false, false, T0, T0, T0 + PL_BLE_UNAUTH_LIMIT_US) == PL_BLE_LINK_KEEP);
+    assert(pl_ble_link_verdict(UB, false, false, T0, T0, T0 + PL_BLE_UNAUTH_LIMIT_US + 1) == PL_BLE_LINK_DROP_UNAUTH);
     // A pairing in progress gets the longer allowance, then is dropped too.
-    assert(pl_ble_link_verdict(false, true, T0, T0, T0 + PL_BLE_UNAUTH_LIMIT_US + 1) == PL_BLE_LINK_KEEP);
-    assert(pl_ble_link_verdict(false, true, T0, T0, T0 + PL_BLE_PAIRING_LIMIT_US + 1) == PL_BLE_LINK_DROP_UNAUTH);
-    // Activity does not rescue an unauthorised link.
-    assert(pl_ble_link_verdict(false, false, T0, T0 + 9000000ull, T0 + PL_BLE_UNAUTH_LIMIT_US + 1) == PL_BLE_LINK_DROP_UNAUTH);
-    // Authorised: the idle clock decides, the unauth clock is irrelevant.
-    assert(pl_ble_link_verdict(true, false, T0, T0, T0 + PL_BLE_UNAUTH_LIMIT_US * 5) == PL_BLE_LINK_KEEP);
-    assert(pl_ble_link_verdict(true, false, T0, T0, T0 + PL_BLE_IDLE_LIMIT_US) == PL_BLE_LINK_KEEP);
-    assert(pl_ble_link_verdict(true, false, T0, T0, T0 + PL_BLE_IDLE_LIMIT_US + 1) == PL_BLE_LINK_DROP_IDLE);
-    assert(pl_ble_link_verdict(true, false, T0, T0 + 80000000ull, T0 + PL_BLE_IDLE_LIMIT_US + 1) == PL_BLE_LINK_KEEP);
+    assert(pl_ble_link_verdict(UB, true, false, T0, T0, T0 + PL_BLE_UNAUTH_LIMIT_US + 1) == PL_BLE_LINK_KEEP);
+    assert(pl_ble_link_verdict(UB, true, false, T0, T0, T0 + PL_BLE_PAIRING_LIMIT_US + 1) == PL_BLE_LINK_DROP_UNAUTH);
+    // Activity does not rescue an unbonded link.
+    assert(pl_ble_link_verdict(UB, false, false, T0, T0 + 9000000ull, T0 + PL_BLE_UNAUTH_LIMIT_US + 1) == PL_BLE_LINK_DROP_UNAUTH);
+    // Bonded but unapproved (l838.22.17): 60 s after the bond / last request ended, none while pending.
+    assert(PL_BLE_UNAPPROVED_LIMIT_US == 60 * S);
+    assert(pl_ble_link_verdict(UA, false, false, T0, T0, T0 + 60 * S) == PL_BLE_LINK_KEEP);
+    assert(pl_ble_link_verdict(UA, false, false, T0, T0, T0 + 60 * S + 1) == PL_BLE_LINK_DROP_UNAPPROVED);
+    assert(pl_ble_link_verdict(UA, false, true, T0, T0, T0 + 600 * S) == PL_BLE_LINK_KEEP); // pending: kept
+    assert(pl_ble_link_verdict(UA, false, false, T0 + 30 * S, T0, T0 + 60 * S + 1) == PL_BLE_LINK_KEEP); // clock restarted at a request's end
+    assert(pl_ble_link_verdict(UA, false, false, T0 + 5, T0, T0) == PL_BLE_LINK_KEEP);
+    // Approved: the idle clock decides, the other clocks are irrelevant.
+    assert(pl_ble_link_verdict(AP, false, false, T0, T0, T0 + PL_BLE_UNAUTH_LIMIT_US * 5) == PL_BLE_LINK_KEEP);
+    assert(pl_ble_link_verdict(AP, false, false, T0, T0, T0 + PL_BLE_IDLE_LIMIT_US) == PL_BLE_LINK_KEEP);
+    assert(pl_ble_link_verdict(AP, false, false, T0, T0, T0 + PL_BLE_IDLE_LIMIT_US + 1) == PL_BLE_LINK_DROP_IDLE);
+    assert(pl_ble_link_verdict(AP, false, false, T0, T0 + 80000000ull, T0 + PL_BLE_IDLE_LIMIT_US + 1) == PL_BLE_LINK_KEEP);
     // A clock that reads earlier than the stamp never drops.
-    assert(pl_ble_link_verdict(false, false, T0 + 5, T0, T0) == PL_BLE_LINK_KEEP);
+    assert(pl_ble_link_verdict(UB, false, false, T0 + 5, T0, T0) == PL_BLE_LINK_KEEP);
     // Second connection.
     assert(pl_ble_accept_connection(false) && !pl_ble_accept_connection(true));
-    // The security gate is unchanged: encrypted-but-unbonded is not enough.
-    assert(!pl_ble_link_authorised(true, false, false, false) && pl_ble_link_authorised(true, true, false, false));
 }
 
 static void test_request_pairing(void) {
@@ -547,29 +565,82 @@ static void test_request_pairing(void) {
     assert(!pl_ble_should_request_pairing(false, true, 0, false));                       // Phone control off
 }
 
+// Design 3 "Slot rule": pl_ble_pair_start_decide(live, enabled, window, approved, other_unapproved, cooldown, known).
 static void test_pair_decision_table(void) {
-    // pl_ble_pair_decide(live, enabled, window, bonded, cooldown, false), design 4.2 order.
-    assert(pl_ble_pair_decide(false, true, true, 0, false, false) == PL_BLE_PAIR_DECLINE_OTHER_LINK);
-    assert(pl_ble_pair_decide(false, false, false, 4, true, false) == PL_BLE_PAIR_DECLINE_OTHER_LINK); // first row wins
-    assert(pl_ble_pair_decide(true, false, true, 0, false, false) == PL_BLE_PAIR_DECLINE_OFF);
-    assert(pl_ble_pair_decide(true, true, true, PL_BLE_PHONE_MAX, false, false) == PL_BLE_PAIR_DECLINE_FULL);
-    assert(pl_ble_pair_decide(true, true, false, PL_BLE_PHONE_MAX, false, false) == PL_BLE_PAIR_DECLINE_FULL);
-    for (uint8_t n = 0; n < PL_BLE_PHONE_MAX; n++) {
-        assert(pl_ble_pair_decide(true, true, true, n, false, false) == PL_BLE_PAIR_ACCEPT);  // window: no prompt
-        assert(pl_ble_pair_decide(true, true, true, n, true, false) == PL_BLE_PAIR_ACCEPT);   // window beats cooldown
-        assert(pl_ble_pair_decide(true, true, false, n, false, false) == PL_BLE_PAIR_PENDING);
-        assert(pl_ble_pair_decide(true, true, false, n, true, false) == PL_BLE_PAIR_DECLINE_COOLDOWN);
+    const uint8_t M = PL_BLE_PHONE_MAX;
+    assert(pl_ble_pair_start_decide(false, true, true, 0, false, false, false) == PL_BLE_START_DECLINE_OTHER_LINK);
+    assert(pl_ble_pair_start_decide(false, false, false, M, true, true, false) == PL_BLE_START_DECLINE_OTHER_LINK); // first row wins
+    assert(pl_ble_pair_start_decide(true, false, true, 0, false, false, false) == PL_BLE_START_DECLINE_OFF);
+    assert(pl_ble_pair_start_decide(true, false, true, 0, false, false, true) == PL_BLE_START_DECLINE_OFF); // off beats known
+    // Unknown identity with every approved slot taken: refused, window or not.
+    assert(pl_ble_pair_start_decide(true, true, true, M, false, false, false) == PL_BLE_START_DECLINE_FULL);
+    assert(pl_ble_pair_start_decide(true, true, false, M, false, false, false) == PL_BLE_START_DECLINE_FULL);
+    for (uint8_t n = 0; n < M; n++) {
+        assert(pl_ble_pair_start_decide(true, true, false, n, false, false, false) == PL_BLE_START_ACCEPT);
+        assert(pl_ble_pair_start_decide(true, true, false, n, true, false, false) == PL_BLE_START_REPLACE_UNAPPROVED);
+        assert(pl_ble_pair_start_decide(true, true, false, n, false, true, false) == PL_BLE_START_DECLINE_COOLDOWN);
+        assert(pl_ble_pair_start_decide(true, true, false, n, true, true, false) == PL_BLE_START_DECLINE_COOLDOWN);
+        assert(pl_ble_pair_start_decide(true, true, true, n, false, true, false) == PL_BLE_START_ACCEPT); // window beats cooldown
     }
-    // hello CONFIRM_OK and the Security Request agree on "a confirm is possible".
+    // A known identity re-pairs in place: never FULL, never in cooldown. Another unapproved
+    // bond (a different phone) is still replaced, so at most one unapproved bond survives.
+    assert(pl_ble_pair_start_decide(true, true, false, M, false, false, true) == PL_BLE_START_ACCEPT);
+    assert(pl_ble_pair_start_decide(true, true, false, M, false, true, true) == PL_BLE_START_ACCEPT);
+    assert(pl_ble_pair_start_decide(true, true, false, M - 1, true, true, true) == PL_BLE_START_REPLACE_UNAPPROVED);
+    // hello CONFIRM_OK and the Security Request agree on "a pairing is possible" (approved only).
     assert(pl_ble_confirm_ok(true, 0, false));
     assert(!pl_ble_confirm_ok(false, 0, false));
-    assert(!pl_ble_confirm_ok(true, PL_BLE_PHONE_MAX, false));
+    assert(!pl_ble_confirm_ok(true, M, false));
     assert(!pl_ble_confirm_ok(true, 0, true));
     assert(PL_BLE_HELLO_CONFIRM_OK == 0x10 && PL_BLE_HELLO_CONFIRM_PENDING == 0x20 && PL_BLE_HELLO_HEADLESS == 0x40);
     assert(PL_BLE_HELLO_PHONE_INITIATED == 0x80);
     uint8_t h[PL_BLE_HELLO_LEN];
-    pl_ble_hello_encode(h, 23, PL_BLE_HELLO_CONFIRM_OK | PL_BLE_HELLO_HEADLESS | PL_BLE_HELLO_PHONE_INITIATED, 0, 0);
+    pl_ble_hello_encode(h, 23, PL_BLE_HELLO_CONFIRM_OK | PL_BLE_HELLO_HEADLESS | PL_BLE_HELLO_PHONE_INITIATED, 0, 0, 0);
     assert(h[3] == 0xD0);
+}
+
+// The load-bearing invariant: BTstack's le_device_db_add evicts the least-recently-used entry
+// when the table is full, so at every pairing start that is allowed to proceed there must be an
+// empty entry AFTER the replace rule ran. Swept over every state the rules can reach (approved
+// 0..PHONE_MAX, unapproved 0..1, known or not, window or not), driving the real decision function.
+static void test_bond_table_never_evicts_approved(void) {
+    assert(PL_BLE_BOND_TABLE == 6 && PL_BLE_PHONE_MAX == 4);
+    unsigned checked = 0;
+    for (uint8_t approved = 0; approved <= PL_BLE_PHONE_MAX; approved++) {
+        for (uint8_t unapproved = 0; unapproved <= 1; unapproved++) {
+            for (int known = 0; known < 3; known++) { // 0 unknown, 1 known approved, 2 known unapproved
+                if ((known == 1 && approved == 0) || (known == 2 && unapproved == 0)) continue;
+                for (int window = 0; window < 2; window++) {
+                    for (int cd = 0; cd < 2; cd++) {
+                        // an unapproved bond other than the known phone's own
+                        bool other_unapproved = unapproved > 0 && known != 2;
+                        pl_ble_pair_start_t d = pl_ble_pair_start_decide(true, true, window, approved, other_unapproved, cd, known != 0);
+                        if (d != PL_BLE_START_ACCEPT && d != PL_BLE_START_REPLACE_UNAPPROVED) continue;
+                        bool replacing = d == PL_BLE_START_REPLACE_UNAPPROVED;
+                        // A new identity adds one entry; a known one rewrites its own.
+                        if (known == 0) {
+                            assert(pl_ble_table_has_free_entry(approved, unapproved, replacing));
+                        }
+                        // At most one unapproved bond remains afterwards (+ the pairing's own).
+                        unsigned unapp_after = (replacing ? 0u : unapproved) + (known == 0 ? 1u : 0u) + (known == 1 ? 1u : 0u);
+                        assert(unapp_after <= 1u);
+                        checked++;
+                    }
+                }
+            }
+        }
+    }
+    assert(checked > 40);
+    // The helper itself: a full table has no free entry; 4 approved + 1 unapproved + 1 spare is fine.
+    assert(pl_ble_table_has_free_entry(4, 1, false));
+    assert(!pl_ble_table_has_free_entry(5, 1, false));
+    assert(!pl_ble_table_has_free_entry(4, 2, false));
+    assert(pl_ble_table_has_free_entry(4, 2, true));
+    // approved + unapproved never exceeds NVM - 1 with the cap and the one-unapproved rule.
+    assert(PL_BLE_PHONE_MAX + 1 == PL_BLE_BOND_TABLE - 1);
+    // Slots-full means no Security Request and no hello CONFIRM_OK for strangers.
+    assert(!pl_ble_should_request_pairing(true, true, PL_BLE_PHONE_MAX, false));
+    assert(!pl_ble_can_open_window(PL_BLE_PHONE_MAX));
 }
 
 static void test_cooldown_timeline(void) {
@@ -577,11 +648,14 @@ static void test_cooldown_timeline(void) {
     pl_ble_cooldown_reset(&c);
     uint64_t t = 1000ull * S;
     assert(!pl_ble_cooldown_active(&c, t));
+    assert(PL_BLE_COOLDOWN_FREE == 3);
     pl_ble_cooldown_fail(&c, t);       // 1st: free
     assert(!pl_ble_cooldown_active(&c, t) && c.fails == 1);
     pl_ble_cooldown_fail(&c, t);       // 2nd: free
     assert(!pl_ble_cooldown_active(&c, t) && c.fails == 2);
-    pl_ble_cooldown_fail(&c, t);       // 3rd: 60 s
+    pl_ble_cooldown_fail(&c, t);       // 3rd: free
+    assert(!pl_ble_cooldown_active(&c, t) && c.fails == 3);
+    pl_ble_cooldown_fail(&c, t);       // 4th: 60 s
     assert(pl_ble_cooldown_active(&c, t) && c.until_us == t + 60 * S);
     assert(pl_ble_cooldown_active(&c, t + 60 * S - 1) && !pl_ble_cooldown_active(&c, t + 60 * S));
     // Each further failure doubles: 120, 240, 480, then the 600 s cap, and stays there.
@@ -599,6 +673,7 @@ static void test_cooldown_timeline(void) {
     assert(!pl_ble_cooldown_active(&c, t) && c.fails == 0);
     pl_ble_cooldown_fail(&c, t);
     pl_ble_cooldown_fail(&c, t);
+    pl_ble_cooldown_fail(&c, t);
     assert(!pl_ble_cooldown_active(&c, t));  // free again after the reset
 
     // Quiet reset: 10 min with no request clears the count; a running cooldown is not cut short.
@@ -612,9 +687,12 @@ static void test_cooldown_timeline(void) {
     assert(c.fails == 0);
     pl_ble_cooldown_fail(&c, t);
     pl_ble_cooldown_fail(&c, t);
+    pl_ble_cooldown_fail(&c, t);
     pl_ble_cooldown_fail(&c, t);  // cooldown until t+60
     pl_ble_cooldown_tick(&c, t + 30 * S);
-    assert(c.fails == 3 && pl_ble_cooldown_active(&c, t + 30 * S));
+    assert(c.fails == 4 && pl_ble_cooldown_active(&c, t + 30 * S));
+    assert(pl_ble_cooldown_left_s(&c, t + 30 * S) == 30 && pl_ble_cooldown_left_s(&c, t + 30 * S + 1) == 30);
+    assert(pl_ble_cooldown_left_s(&c, t + 60 * S) == 0);
     // Two slow failures that were each followed by a request keep their count.
     pl_ble_cooldown_reset(&c);
     pl_ble_cooldown_fail(&c, t);
@@ -661,37 +739,45 @@ static void test_confirm_timeout(void) {
     memset(&c, 0, sizeof(c));
     assert(!pl_ble_confirm_expired(&c, T0 + 10 * PL_BLE_CONFIRM_US)); // nothing pending never expires
     pl_ble_confirm_begin(&c, T0);
-    assert(PL_BLE_CONFIRM_US == 15 * S);
+    assert(PL_BLE_CONFIRM_US == 30 * S);
     assert(!pl_ble_confirm_expired(&c, T0));
-    assert(!pl_ble_confirm_expired(&c, T0 + 14 * S + 999999));
-    assert(pl_ble_confirm_expired(&c, T0 + 15 * S));
+    assert(!pl_ble_confirm_expired(&c, T0 + 29 * S + 999999));
+    assert(pl_ble_confirm_expired(&c, T0 + 30 * S));
     pl_ble_confirm_end(&c);
     assert(!pl_ble_confirm_expired(&c, T0 + 20 * S));
-    // The unauthorised-link watchdog must outlast the held confirm (SMP keeps 30 s).
-    assert(PL_BLE_PAIRING_LIMIT_US > PL_BLE_CONFIRM_US);
+    // The hold is no longer bounded by SMP: a pending request keeps an unapproved link
+    // for the whole hold (the verdict ignores the clock while pending), and the 60 s
+    // unapproved clock only starts when it ends.
+    assert(PL_BLE_UNAPPROVED_LIMIT_US > 0 && PL_BLE_UNAPPROVED_LIMIT_US > PL_BLE_CONFIRM_US);
 }
 
 // The sequence the firmware runs: two free failures, the third earns 60 s, an accept resets.
+// The sequence the firmware runs: three free failures, the fourth earns 60 s, an accept resets.
 static void test_request_sequence(void) {
     pl_ble_cooldown_t cd;
     pl_ble_cooldown_reset(&cd);
     pl_ble_confirm_t c;
     memset(&c, 0, sizeof(c));
     uint64_t t = 100 * S;
-    for (int i = 0; i < 3; i++) {
-        assert(pl_ble_pair_decide(true, true, false, 0, pl_ble_cooldown_active(&cd, t), false) == PL_BLE_PAIR_PENDING);
+    for (int i = 0; i < 4; i++) {
+        assert(pl_ble_approval_request_decide(true, false, false, false, 0, pl_ble_cooldown_active(&cd, t)) == PL_BLE_REQ_ST_START);
         pl_ble_confirm_begin(&c, t);
+        // a second request while pending is a no-op: never extends the hold
+        assert(pl_ble_approval_request_decide(true, false, true, false, 0, false) == PL_BLE_REQ_ST_PENDING);
+        assert(c.deadline_us == t + PL_BLE_CONFIRM_US);
         assert(pl_ble_confirm_expired(&c, t + PL_BLE_CONFIRM_US));
         t += PL_BLE_CONFIRM_US;
         pl_ble_confirm_end(&c);
         pl_ble_cooldown_fail(&cd, t);
+        // re-request after any non-accept is allowed while the free failures last
+        if (i < 3) assert(!pl_ble_cooldown_active(&cd, t));
     }
-    // No prompt during the cooldown, and hello says so.
-    assert(pl_ble_pair_decide(true, true, false, 0, pl_ble_cooldown_active(&cd, t + 1), false) == PL_BLE_PAIR_DECLINE_COOLDOWN);
+    // The fourth failure starts the cooldown: the request answers COOLDOWN, hello says so.
+    assert(pl_ble_approval_request_decide(true, false, false, false, 0, pl_ble_cooldown_active(&cd, t + 1)) == PL_BLE_REQ_ST_COOLDOWN);
     assert(!pl_ble_confirm_ok(true, 0, pl_ble_cooldown_active(&cd, t + 1)));
-    // The floor is 60 s from the third failure; the request is allowed again after it.
+    // The floor is 60 s from the failure; the request is allowed again after it.
     assert(pl_ble_cooldown_active(&cd, t + 60 * S - 1));
-    assert(pl_ble_pair_decide(true, true, false, 0, pl_ble_cooldown_active(&cd, t + 60 * S), false) == PL_BLE_PAIR_PENDING);
+    assert(pl_ble_approval_request_decide(true, false, false, false, 0, pl_ble_cooldown_active(&cd, t + 60 * S)) == PL_BLE_REQ_ST_START);
     // An accept resets the count.
     pl_ble_cooldown_reset(&cd);
     assert(cd.fails == 0 && !pl_ble_cooldown_active(&cd, t));
@@ -715,47 +801,94 @@ static void test_confirm_stats(void) {
     pl_ble_confirm_stats_end(&s, PL_BLE_END_TIMEOUT, 15000);
     pl_ble_confirm_stats_end(&s, PL_BLE_END_IGNORED, 2000);
     pl_ble_confirm_stats_end(&s, PL_BLE_END_OFF, 100);
-    assert(s.timeouts == 1 && s.ignored == 1 && s.off == 1 && s.abandoned == 3);
+    pl_ble_confirm_stats_end(&s, PL_BLE_END_CANCELLED, 100);
+    assert(s.timeouts == 1 && s.ignored == 1 && s.off == 1 && s.abandoned == 3 && s.cancelled == 1);
 }
 
 // Bead l838.22.11: a held (unapproved) pairing is never authorised; cleanup table.
+// l838.22.17: the frame allow-list, the request/status state machine, the bond verdicts.
 static void test_unapproved_gate_and_bond_cleanup(void) {
-    assert(!pl_ble_link_authorised(true, true, false, true));
-    assert(pl_ble_link_authorised(true, true, false, false));
-    assert(!pl_ble_link_authorised(true, false, false, true));
-    assert(!pl_ble_link_authorised(false, true, false, true));
-    assert(pl_ble_link_authorised(true, true, true, true)); // dev flag still opens
+    // Approved or not, only the APPROVAL frame is link housekeeping; everything else needs approval.
+    assert(PL_BLE_REQ_APPROVAL == 0x40 && PL_BLE_ST_NOT_APPROVED == 6);
+    assert(pl_ble_frame_classify(false, PL_BLE_REQ_APPROVAL) == PL_BLE_FRAME_APPROVAL);
+    assert(pl_ble_frame_classify(true, PL_BLE_REQ_APPROVAL) == PL_BLE_FRAME_APPROVAL);
+    for (unsigned r = 0; r < 256; r++) {
+        if (r == PL_BLE_REQ_APPROVAL) continue;
+        assert(pl_ble_frame_classify(false, (uint8_t)r) == PL_BLE_FRAME_NOT_APPROVED); // GET_INFO included
+        assert(pl_ble_frame_classify(true, (uint8_t)r) == PL_BLE_FRAME_ROUTE);
+    }
+    assert(pl_ble_frame_classify(false, PL_CFG_REQ_GET_INFO) == PL_BLE_FRAME_NOT_APPROVED);
+    assert(pl_ble_frame_classify(false, PL_CFG_REQ_HOST_OP) == PL_BLE_FRAME_NOT_APPROVED);
 
-    // success, approved, window_open, confirm_active
-    assert(pl_ble_pairing_complete_verdict(false, false, false, true) == PL_BLE_BOND_NONE);
-    assert(pl_ble_pairing_complete_verdict(false, true, true, false) == PL_BLE_BOND_NONE);
-    assert(pl_ble_pairing_complete_verdict(true, true, false, false) == PL_BLE_BOND_KEEP);
-    assert(pl_ble_pairing_complete_verdict(true, false, true, false) == PL_BLE_BOND_KEEP);
-    assert(pl_ble_pairing_complete_verdict(true, false, false, true) == PL_BLE_BOND_WAIT);
-    assert(pl_ble_pairing_complete_verdict(true, false, false, false) == PL_BLE_BOND_REMOVE);
-    assert(pl_ble_pairing_complete_verdict(true, true, false, true) == PL_BLE_BOND_KEEP);
+    // The request decision, first match wins: (enabled, approved, pending, window, approved_count, cooldown)
+    const uint8_t M = PL_BLE_PHONE_MAX;
+    assert(pl_ble_approval_request_decide(false, false, false, true, 0, false) == PL_BLE_REQ_ST_OFF);
+    assert(pl_ble_approval_request_decide(false, true, false, false, 0, false) == PL_BLE_REQ_ST_OFF);
+    assert(pl_ble_approval_request_decide(true, true, true, true, M, true) == PL_BLE_REQ_ST_APPROVED);
+    assert(pl_ble_approval_request_decide(true, false, true, true, 0, true) == PL_BLE_REQ_ST_PENDING);
+    assert(pl_ble_approval_request_decide(true, false, false, true, M, false) == PL_BLE_REQ_ST_FULL);
+    assert(pl_ble_approval_request_decide(true, false, false, false, M, true) == PL_BLE_REQ_ST_FULL);
+    assert(pl_ble_approval_request_decide(true, false, false, true, M - 1, true) == PL_BLE_REQ_ST_PRE_APPROVE); // window beats cooldown
+    assert(pl_ble_approval_request_decide(true, false, false, false, M - 1, true) == PL_BLE_REQ_ST_COOLDOWN);
+    assert(pl_ble_approval_request_decide(true, false, false, false, 0, false) == PL_BLE_REQ_ST_START);
 
-    assert(pl_ble_end_keeps_bond(true));
-    assert(!pl_ble_end_keeps_bond(false)); // timeout, ignore, abandon, off, disconnect
+    // The status a reply reports: (enabled, approved, pending, cooldown, full, outcome)
+    assert(pl_ble_approval_state(false, true, true, true, true, PL_BLE_OUT_DECLINED) == PL_BLE_APR_OFF);
+    assert(pl_ble_approval_state(true, true, true, true, true, PL_BLE_OUT_NONE) == PL_BLE_APR_APPROVED);
+    assert(pl_ble_approval_state(true, false, true, true, true, PL_BLE_OUT_NONE) == PL_BLE_APR_PENDING);
+    assert(pl_ble_approval_state(true, false, false, true, true, PL_BLE_OUT_TIMED_OUT) == PL_BLE_APR_COOLDOWN);
+    assert(pl_ble_approval_state(true, false, false, false, true, PL_BLE_OUT_TIMED_OUT) == PL_BLE_APR_FULL);
+    assert(pl_ble_approval_state(true, false, false, false, false, PL_BLE_OUT_DECLINED) == PL_BLE_APR_DECLINED);
+    assert(pl_ble_approval_state(true, false, false, false, false, PL_BLE_OUT_TIMED_OUT) == PL_BLE_APR_TIMED_OUT);
+    assert(pl_ble_approval_state(true, false, false, false, false, PL_BLE_OUT_NONE) == PL_BLE_APR_IDLE);
+    assert(PL_BLE_APR_APPROVED == 0 && PL_BLE_APR_IDLE == 1 && PL_BLE_APR_PENDING == 2 && PL_BLE_APR_DECLINED == 3 &&
+           PL_BLE_APR_TIMED_OUT == 4 && PL_BLE_APR_COOLDOWN == 5 && PL_BLE_APR_OFF == 6 && PL_BLE_APR_FULL == 7);
 
-    // A removed bond frees its slot: declined attempts cannot exhaust PHONE_MAX.
-    assert(pl_ble_pair_decide(true, true, false, PL_BLE_PHONE_MAX - 1, false, false) == PL_BLE_PAIR_PENDING);
-    assert(pl_ble_pair_decide(true, true, false, PL_BLE_PHONE_MAX, false, false) == PL_BLE_PAIR_DECLINE_FULL);
+    // The 8-byte reply: state, flags, remaining ms u16, gen, cooldown s u16, reserved.
+    uint8_t r[PL_BLE_APPROVAL_REPLY_LEN];
+    pl_ble_approval_reply_encode(r, PL_BLE_APR_PENDING, true, 29500, 9, 0);
+    assert(r[0] == 2 && r[1] == 1 && (r[2] | (r[3] << 8)) == 29500 && r[4] == 9 && r[5] == 0 && r[6] == 0 && r[7] == 0);
+    pl_ble_approval_reply_encode(r, PL_BLE_APR_COOLDOWN, false, 0, 0, 600);
+    assert(r[0] == 5 && r[1] == 0 && r[2] == 0 && r[4] == 0 && (r[5] | (r[6] << 8)) == 600);
+    pl_ble_approval_reply_encode(r, PL_BLE_APR_IDLE, false, 0x7FFFFFFF, 1, 0x7FFFFFFF); // saturates, never wraps
+    assert(r[2] == 0xFF && r[3] == 0xFF && r[5] == 0xFF && r[6] == 0xFF);
 
-    // Known identity re-pairs (it lost its key): held like a new phone (never a
-    // silent accept), and not counted twice when every slot is taken.
-    assert(pl_ble_pair_decide(true, true, false, PL_BLE_PHONE_MAX, false, true) == PL_BLE_PAIR_PENDING);
-    assert(pl_ble_pair_decide(true, true, false, 1, false, true) == PL_BLE_PAIR_PENDING);
-    assert(pl_ble_pair_decide(true, true, false, PL_BLE_PHONE_MAX, true, true) == PL_BLE_PAIR_DECLINE_COOLDOWN);
-    assert(pl_ble_pair_decide(true, false, false, 1, false, true) == PL_BLE_PAIR_DECLINE_OFF);
-    assert(pl_ble_pair_decide(false, true, true, 1, false, true) == PL_BLE_PAIR_DECLINE_OTHER_LINK);
-    // Its unapproved end removes the old bond too: same verdicts as a new phone.
-    assert(pl_ble_pairing_complete_verdict(true, false, false, true) == PL_BLE_BOND_WAIT);
-    assert(pl_ble_pairing_complete_verdict(true, false, false, false) == PL_BLE_BOND_REMOVE);
+    // A complete lifecycle against the real helpers: request, timeout, ask again, accept.
+    pl_ble_cooldown_t cd; pl_ble_cooldown_reset(&cd);
+    pl_ble_confirm_t c; memset(&c, 0, sizeof(c));
+    uint64_t t = 10 * S;
+    pl_ble_confirm_begin(&c, t);                                          // request: PENDING
+    assert(pl_ble_approval_state(true, false, c.active, false, false, PL_BLE_OUT_NONE) == PL_BLE_APR_PENDING);
+    assert(pl_ble_confirm_expired(&c, t + 30 * S));                       // 30 s hold
+    pl_ble_confirm_end(&c); pl_ble_cooldown_fail(&cd, t + 30 * S);        // TIMED_OUT, one free failure
+    assert(pl_ble_approval_state(true, false, false, false, false, PL_BLE_OUT_TIMED_OUT) == PL_BLE_APR_TIMED_OUT);
+    assert(pl_ble_approval_request_decide(true, false, false, false, 0, pl_ble_cooldown_active(&cd, t + 31 * S)) == PL_BLE_REQ_ST_START);
+    uint8_t g2 = pl_ble_confirm_begin(&c, t + 31 * S);                    // ask again: a new generation
+    assert(g2 == 2 && pl_ble_confirm_answer(&c, 1, true) == PL_BLE_ANSWER_STALE && pl_ble_confirm_answer(&c, 2, true) == PL_BLE_ANSWER_ACCEPT);
+    pl_ble_confirm_end(&c); pl_ble_cooldown_reset(&cd);                   // accepted
+    assert(pl_ble_approval_state(true, true, false, false, false, PL_BLE_OUT_NONE) == PL_BLE_APR_APPROVED && cd.fails == 0);
+
+    // PAIRING_COMPLETE: the bond stays unless the pairing was refused at its start.
+    assert(pl_ble_pairing_complete_verdict(false, false, false) == PL_BLE_BOND_NONE);
+    assert(pl_ble_pairing_complete_verdict(false, true, false) == PL_BLE_BOND_NONE);
+    assert(pl_ble_pairing_complete_verdict(true, false, false) == PL_BLE_BOND_KEEP);
+    assert(pl_ble_pairing_complete_verdict(true, true, false) == PL_BLE_BOND_REMOVE);
+    // Declined re-pair of an approved phone (Phone control Off): the approved slot is never removed.
+    assert(pl_ble_pairing_complete_verdict(true, true, true) == PL_BLE_BOND_KEEP);
+    assert(pl_ble_pairing_complete_verdict(true, false, true) == PL_BLE_BOND_KEEP);
+    assert(pl_ble_pairing_complete_verdict(false, true, true) == PL_BLE_BOND_NONE);
+
+    // A link that ends: a stranger that paired and left without asking is one failure;
+    // a request (counted by itself), an approval, or a link with no new bond is not.
+    assert(pl_ble_link_end_is_failure(true, false, false));
+    assert(!pl_ble_link_end_is_failure(true, true, false));
+    assert(!pl_ble_link_end_is_failure(true, false, true));
+    assert(!pl_ble_link_end_is_failure(false, false, false));
 }
 
 int main(void) {
     test_unapproved_gate_and_bond_cleanup();
+    test_bond_table_never_evicts_approved();
     test_rx_in();
     test_rx_out_fragments();
     test_rx_cancel_and_timeout();

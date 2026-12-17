@@ -26,6 +26,11 @@
 // PL_ESP_UPDATER_ENTRY_ALLOWED is 0 (a release Pimoroni build). Handled in C:
 // there is no state for core to own.
 #define PL_CFG_REQ_ENTER_ESP_UPDATER 0x0A
+// Bead pico-link-l838.22.17.1: 0x40 is the BLE-local APPROVAL frame, answered in
+// ble_control.c BEFORE the router (an unapproved phone may send nothing else). It is never
+// routed and never valid over USB: pl_cfg_decide stalls it. Documented here so no router
+// request is ever allocated at 0x40.
+#define PL_CFG_REQ_BLE_APPROVAL 0x40
 
 // Only page implemented today; matches
 // `pico_link_core::app::telemetry::TELEMETRY_PAGE_HOME`.

@@ -43,8 +43,8 @@ new stranger bond is one TLV write, bounded by the cooldown (section 3).
 **What the press binds to:** the pending request's generation, which belongs to one link
 and its bond slot. Accept sets `authorized=1` in that slot's `le_device_db` entry. BTstack
 rewrites the entry with `authorized=0` on any new pairing of that identity
-(sm.c:1545/1553, state reset at sm.c:3803). **Approval is therefore bound to the LTK**: a
-re-pair (a phone that lost its key, or a spoofed static identity) needs a fresh press. The
+(sm.c:1545/1553, state reset at sm.c:3803). **Approval is bound to the LTK**: a
+re-pair by a phone that lost its key, or a spoofed static identity, needs a fresh press. A same-link re-pair by a phone that holds the LTK keeps its approval (harmless). The
 stranger-timing threat in 2026-12-17-phone-initiated-pairing.md section 6 is unchanged, and a
 request is visible on the LED/modal. A new nuisance: a stranger can make the LED blink on
 demand ("press to make it stop"). The cooldown and the 60 s unapproved-link limit bound this.
@@ -54,7 +54,7 @@ demand ("press to make it stop"). The cooldown and the 60 s unapproved-link limi
 - **Storage of the flag: BTstack's own `le_device_db` `authorized` byte**, through
   `le_device_db_encryption_get/set` on accept, plus `sm_authorization_grant(con)` for the live
   link. On reconnect, sm loads it (sm.c:2169), and `gap_authorization_state(con)` reads it.
-  It is deleted with the bond and cleared by a re-pair. No separate record, no slot-reuse
+  It is deleted with the bond and cleared by a new pairing with a new key. No separate record, no slot-reuse
   mapping bug. Cost: one TLV rewrite per approval (an owner action, so an audio blip is acceptable).
 - **Migration:** at the first boot of this firmware, if marker `PL:S:16` (next free after 15;
   Ruby verifies) is absent, mark every existing bond approved and then write the marker.
@@ -83,8 +83,8 @@ demand ("press to make it stop"). The cooldown and the 60 s unapproved-link limi
   but it is far inside sector endurance.
 - **Hold:** `PL_BLE_CONFIRM_US` 15 -> **30 s**. It is no longer bounded by SMP, and re-request
   covers a slow user. The Pimoroni countdown string changes with it.
-- **Unapproved link limit:** kept while a request is pending. Dropped 60 s after the last
-  request ended (or after connect, with no request), so a stranger cannot hold the single LE
+- **Unapproved link limit:** kept while a request is pending. The unapproved clock is 60 s after the last
+  request ended (or after connect, with no request); the general idle limit is 90 s (`PL_BLE_IDLE_LIMIT_US`). So a stranger cannot hold the single LE
   connection. A reconnect needs no OS dialog, because the bond is kept.
 - **Backup/restore:** bonds are not in the backup (2026-12-15-ble-control.md:266), and the flag
   lives in the bond, so restore leaves phones and their approval alone. The marker is not backed up.
@@ -127,7 +127,7 @@ demand ("press to make it stop"). The cooldown and the 60 s unapproved-link limi
   Op 31 Off drops the link and keeps all bonds.
 - **Changed:** the confirm starts on an APPROVAL request, not on `JUST_WORKS_REQUEST`, which
   becomes `sm_just_works_confirm` at once. Accept = persist the flag + `sm_authorization_grant`.
-  The verdict gains the bonded-unapproved class (60 s idle, none while pending); the 10 s/30 s
+  The verdict gains the bonded-unapproved class (60 s unapproved clock, none while pending; general idle 90 s); the 10 s/30 s
   limits stay for links that are not yet bonded.
 - **Removed:** `drop_unapproved_bond` on timeout/ignore/abandon/disconnect, the
   `PAIRING_COMPLETE` remove verdict (except slots-full), and `s_link_unapproved` (replaced by
@@ -153,7 +153,7 @@ demand ("press to make it stop"). The cooldown and the 60 s unapproved-link limi
 7. Forget the dongle on Android and pair again (known identity): unapproved until a press.
 8. Four unanswered requests: COOLDOWN with seconds. Op 28 from USB: approved with no press.
 9. Pair and approve while LDAC streams: listen for the TLV writes.
-10. Leave an unapproved link idle: dropped at 60 s. Phone control Off: link drops, bonds kept.
+10. Leave an unapproved link idle: dropped at 60 s (the unapproved clock; a general idle link goes at 90 s). Phone control Off: link drops, bonds kept.
 
 ## 7. Beads (in order)
 
@@ -180,3 +180,23 @@ demand ("press to make it stop"). The cooldown and the 60 s unapproved-link limi
 3. **Reusing `le_device_db.authorized`:** it is BTstack-owned semantics (it also feeds
    `att_connection->authorized`, harmless because no attribute uses AUTHORIZED), and it is a
    coupling to watch on a BTstack upgrade. The migration marker is a one-way grandfathering.
+
+## 9. Implementation notes (N1, pico-link-l838.22.17.1)
+
+- **`gap_authorization_state()` cannot carry the flag.** BTstack returns UNKNOWN for any link whose
+  key is not authenticated (hci.c `gap_authorization_state`), and Just Works is unauthenticated.
+  The firmware reads the `le_device_db` authorized byte directly (`le_device_db_encryption_get`),
+  caches it per link, and invalidates on encryption change and pairing complete. Writes use
+  `le_device_db_encryption_set` with every other field passed back, plus `sm_authorization_grant`.
+- **Pre-approval at pairing** is applied at `PAIRING_COMPLETE` (explicit set), not by granting
+  before SMP finishes.
+- **Slot rule runs at `PAIRING_STARTED`**, where the decision also refuses (disconnect) a pairing
+  that must not proceed; `PAIRING_COMPLETE` removes any bond a refused pairing still produced.
+  A known approved phone that re-pairs becomes the (single) unapproved bond, so another
+  unapproved bond is replaced first.
+- **Failure accounting**: a request that ends without an accept (timeout, ignore, cancel,
+  abandon) is one failure; a link that created an unapproved bond and ended with no request is
+  one failure; Phone control Off is none. Free failures 3, cooldown from the 4th.
+- **No unsolicited frames**: approval is observed by the web polling the status reply; the
+  dongle-side "notify" is the published phones snapshot (screen/LED) only.
+- Status reply `gen` is the latest generation handed out (0 before any request), also when idle.

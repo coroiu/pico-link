@@ -5,11 +5,15 @@
 // on CYW43 boards; everything here runs in BTstack's context (the async_context
 // background IRQ), never thread context, and never calls Rust.
 //
-// Security: every request is rejected unless the link is encrypted AND bonded. A new
-// phone pairs from the phone and the Just Works confirm is held up to 15 s for a human
-// on the dongle (bead l838.22.3); a 60 s pre-approval window (host op 28) accepts the
-// next pairing with no press (bead l838.4). At most 4 phones; unauthorised and silent
-// links are dropped.
+// Security (bead l838.22.17, design 2026-12-17-phone-pairing-approval-gate.md): pairing
+// is Just Works and BTstack completes it on its own; whether a bonded phone may command
+// the dongle is a separate persisted flag, BTstack's le_device_db authorized byte for its
+// bond. An encrypted bonded but unapproved link may only read hello, subscribe, and send
+// the BLE-local APPROVAL frame (status / request / cancel); every other frame is answered
+// NOT_APPROVED before the router. A request starts a 30 s hold answered by a press on the
+// dongle (or Allow on a screen board); a 60 s pre-approval window (host op 28) approves a
+// pairing or request with no press. At most 4 approved phones plus one unapproved bond
+// (6 table entries); unbonded, silent and unapproved-idle links are dropped.
 #ifndef PICO_LINK_BLE_CONTROL_H
 #define PICO_LINK_BLE_CONTROL_H
 
@@ -47,7 +51,7 @@ void pl_ble_control_debug_bonds(void);
 
 typedef struct {
     uint8_t slot;
-    uint8_t flags; // bit0 connected
+    uint8_t flags; // bit0 connected (approved bonds only are listed)
     uint8_t id_tail[2];
 } pl_ble_phone_t;
 
@@ -60,10 +64,11 @@ typedef struct {
     pl_ble_phone_t phones[PL_BLE_PHONES_MAX];
 } pl_ble_phones_t;
 
-// Open the 60 s pre-approval window (host op 28 only; no button action). Refused (logged) with every slot taken.
+// Open the 60 s pre-approval window (host op 28 only; no button action). Refused (logged) with every approved slot taken.
 void pl_ble_control_request_allow(void);
-// Answer the pending phone request shown for generation `gen`: accept lets it pair,
-// otherwise it is declined and dropped. Stale generations are ignored. Applied
+// Answer the pending approval request shown for generation `gen`: accept approves the
+// phone, otherwise the request ends and the bond stays unapproved (the phone may ask
+// again). Stale generations are ignored. Applied
 // within ~250 ms.
 void pl_ble_control_request_confirm(uint8_t gen, bool accept);
 // Bead pico-link-l838.22.4: turn phone control On or Off (thread context; applied
