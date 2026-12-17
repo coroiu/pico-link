@@ -71,7 +71,7 @@
 //!
 //! Then, only on a BLE-control build (bead `pico-link-l838.4`, design section
 //! 5.3), the phones tail ([`super::phones::append_phones_tail`]): `window_state`
-//! (`u8`, bit0 the "Allow a phone" window is open), `count` (`u8`), then `count`
+//! (`u8`, bit0 the "Pair phone" window is open), `count` (`u8`), then `count`
 //! records of `slot`, `flags` (bit0 connected), `id_tail[2]`. `lib_proto` stays
 //! 1, as for the two tails above: a host finds the tail by position after the
 //! settings tail and treats "no bytes left" as "no BLE control".

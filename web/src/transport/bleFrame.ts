@@ -47,7 +47,7 @@ export interface Hello {
   maxFrag: number;
   /** This link is bonded and encrypted. */
   bonded: boolean;
-  /** The "Allow a phone" window is open. */
+  /** The "Pair phone" window is open. */
   windowOpen: boolean;
   /** All phone slots are used. */
   slotsFull: boolean;

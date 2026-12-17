@@ -6,7 +6,7 @@ import { DONGLE_COPY as D } from "./dongleCopy";
 
 type Result = "idle" | "open" | "full" | "failed";
 
-/** Dongle > Phone > Allow a phone: opens the dongle's 60 s phone pairing window over USB (host op 28). */
+/** Dongle > Phone > Pair phone: opens the dongle's 60 s phone pairing window over USB (host op 28). */
 export function PhoneCard({ library }: { library: LibraryController }) {
   const [sending, setSending] = React.useState(false);
   const [result, setResult] = React.useState<Result>("idle");

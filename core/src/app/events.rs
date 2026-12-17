@@ -149,7 +149,7 @@ pub enum Command {
     /// dismissed) the one-shot "USB audio went back" result, so C clears it
     /// (`pl_persist_usb_class_ack_result`), exactly as a GET_INFO read does.
     AckUsbClassResult,
-    /// Bead `pico-link-l838.4`: open the 60 s "Allow a phone" window (HOST_OP 28,
+    /// Bead `pico-link-l838.4`: open the 60 s "Pair phone" window (HOST_OP 28,
     /// or the button action). C owns the window and the bonds.
     PhoneAllow,
     /// Bead `pico-link-l838.4`: forget one bonded phone (`slot`) or all of them

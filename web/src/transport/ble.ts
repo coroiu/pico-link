@@ -39,7 +39,7 @@ export function isWebBluetoothSupported(): boolean {
   return typeof navigator !== "undefined" && navigator.bluetooth !== undefined;
 }
 
-/** The dongle is not accepting this phone: no bond, and the "Allow a phone" window is closed or the slots are full. */
+/** The dongle is not accepting this phone: no bond, and the "Pair phone" window is closed or the slots are full. */
 export class BleNeedsAllowError extends TransportError {
   readonly reason: "closed" | "full";
   constructor(reason: "closed" | "full") {

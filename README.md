@@ -200,16 +200,15 @@ The **BOOTSEL** button also works as a control button while the dongle runs:
 | Button | Default |
 |--------|---------|
 | Press | Play / pause |
-| Double press | Allow a phone (opens a 60 second window in which a phone can pair) |
+| Double press | Pair phone (opens a 60 second window for a phone to pair) |
 | Hold for 1 s | Pair new headphones |
 
-A board with a headset microphone uses Voice mode on or off for a press instead.
-The custom board has no phone control, so its defaults are play / pause, voice
-mode and pair new headphones.
+A board with a headset microphone uses Voice mode on / off for a single press instead.
+The custom board has no phone control, so its double press is Voice mode on / off.
 
 You can change all three on the web companion's Dongle page. The other choices
-are play / pause, voice mode, next track, connect/disconnect, next paired
-headphones, change LDAC quality, or nothing. A board you already set up keeps
+are Play / pause, Voice mode on / off, Next track, Connect / disconnect, Next paired
+headphones, Change LDAC quality, Pair phone, or Nothing. A board you already set up keeps
 its saved choices.
 
 To pair from the button, first put the headphones in pairing mode near the

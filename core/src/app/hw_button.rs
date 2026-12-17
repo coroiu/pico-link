@@ -34,7 +34,7 @@ pub enum ButtonAction {
     ConnectToggle = 5,
     NextDevice = 6,
     LdacQualityCycle = 7,
-    /// Open the BLE "Allow a phone" window (bead `pico-link-l838.4`).
+    /// Open the BLE "Pair phone" window (bead `pico-link-l838.4`).
     AllowPhone = 8,
 }
 

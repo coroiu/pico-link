@@ -13,7 +13,7 @@ const LIGHT: Record<LedPattern, string> = {
 };
 
 /** Indexed by action id (`core::app::hw_button::ButtonAction`), in the Dongle page's words. */
-const ACTIONS = ["Nothing", "Play / pause", "Next track", "Voice mode on / off", "Pair new headphones", "Connect / disconnect", "Next paired headphones", "Change LDAC quality", "Allow a phone"];
+const ACTIONS = ["Nothing", "Play / pause", "Next track", "Voice mode on / off", "Pair new headphones", "Connect / disconnect", "Next paired headphones", "Change LDAC quality", "Pair phone"];
 
 /** For a board without a screen: what its light is saying and what its button does. */
 export function DongleCard({ led, buttons, onChange }: { led: LedPattern; buttons: ButtonMap | undefined; onChange: () => void }) {

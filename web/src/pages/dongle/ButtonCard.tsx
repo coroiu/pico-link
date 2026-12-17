@@ -4,7 +4,7 @@ import type { LibraryController } from "../../session/library";
 import { COPY } from "./backupCopy";
 
 /** Indexed by action id (`core::app::hw_button::ButtonAction`). */
-const ACTIONS = ["Nothing", "Play / pause", "Next track", "Voice mode on / off", "Pair new headphones", "Connect / disconnect", "Next paired headphones", "Change LDAC quality", "Allow a phone"];
+const ACTIONS = ["Nothing", "Play / pause", "Next track", "Voice mode on / off", "Pair new headphones", "Connect / disconnect", "Next paired headphones", "Change LDAC quality", "Pair phone"];
 const VOICE_ACTION = 3;
 const ALLOW_PHONE_ACTION = 8;
 
@@ -20,7 +20,7 @@ interface ButtonCardProps {
   map: ButtonMap;
   /** Voice mode needs a headset mic; without one it is not offered. */
   hasVoice: boolean;
-  /** "Allow a phone" needs BLE control; without it the action is not offered. */
+  /** "Pair phone" needs BLE control; without it the action is not offered. */
   hasPhones?: boolean;
 }
 

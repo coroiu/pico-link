@@ -177,7 +177,7 @@ fn a_press_after_an_unsampled_gap_is_two_presses_not_a_double() {
 
 #[test]
 fn defaults_and_wire_ids() {
-    assert_eq!(ButtonMap::default().to_wire(), [3, 8, 4], "Voice mode, Allow a phone, Pair new headphones");
+    assert_eq!(ButtonMap::default().to_wire(), [3, 8, 4], "Voice mode, Pair phone, Pair new headphones");
     for id in 0..=8 {
         assert_eq!(ButtonAction::try_from_wire(id).map(ButtonAction::to_wire), Some(id));
     }

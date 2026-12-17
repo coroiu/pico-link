@@ -1,6 +1,6 @@
 //! Bonded phones for BLE control (bead `pico-link-l838.4`, design
 //! `.planning/design/2026-12-15-ble-control.md` section 5). C owns the bonds and
-//! the 60 s "Allow a phone" window (`BTstack`'s LE device DB, `ble_control.c`);
+//! the 60 s "Pair phone" window (`BTstack`'s LE device DB, `ble_control.c`);
 //! core mirrors what C pushes in [`super::Event::PhonesChanged`], encodes it as
 //! the `GET_LIBRARY` phones tail, and asks for an allow window or a revoke
 //! through [`super::Command`].
@@ -90,7 +90,7 @@ impl super::App {
         }
     }
 
-    /// Whether "Allow a phone" can be asked for now: BLE control is built, and a
+    /// Whether "Pair phone" can be asked for now: BLE control is built, and a
     /// slot is free.
     #[must_use]
     pub fn can_allow_phone(&self) -> bool {

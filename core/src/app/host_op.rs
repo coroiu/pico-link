@@ -206,7 +206,7 @@ pub(crate) enum HostOpCode {
     /// USB audio class switch (bead `pico-link-53wk.3`): body `class` (`u8`,
     /// `1` UAC1, `2` UAC2). Starts a trial and reboots.
     SetUsbClass = 27,
-    /// Open the 60 s "Allow a phone" window (bead `pico-link-l838.4`): no body.
+    /// Open the 60 s "Pair phone" window (bead `pico-link-l838.4`): no body.
     PhoneAllow = 28,
     /// Forget a bonded phone (bead `pico-link-l838.4`): body `slot` (`u8`, `0xFF` = all).
     PhoneForget = 29,

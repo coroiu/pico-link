@@ -24,7 +24,7 @@ export const COPY = {
   buttonPress: "Press",
   buttonDouble: "Double press",
   buttonHold: "Hold (1 second)",
-  buttonAllowPhoneHelp: "Allow a phone opens a 60 second window in which a phone can pair with the dongle.",
+  buttonAllowPhoneHelp: "Pair phone opens a 60 second window for a phone to pair with the dongle.",
   buttonBootNote: "Hold while plugging in to update or recover firmware.",
   buttonFailed: "The dongle did not accept the change. Try again.",
   sectionTitle: "Backup and restore",
