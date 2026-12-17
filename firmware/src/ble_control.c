@@ -20,6 +20,7 @@
 #include "ble_control_logic.h"
 #include "a2dp.h"
 #include "bt.h"
+#include "board.h"
 #include "cfg_router.h"
 #include "fault.h"
 #include "usb_pump.h"
@@ -62,6 +63,14 @@ static int s_bonded_at_pair_start;
 static bool s_revoked; // the connected phone's bond was forgotten: link no longer authorised
 static uint64_t s_unauth_since_us, s_last_active_us;
 static volatile uint8_t s_req_allow;
+// Bead pico-link-l838.22.3: the held Just Works confirm (design 2026-12-17). Phone
+// control is always On until S2 adds the setting.
+static bool s_enabled = true;
+static pl_ble_confirm_t s_confirm;
+static hci_con_handle_t s_confirm_con = HCI_CON_HANDLE_INVALID;
+static pl_ble_cooldown_t s_cooldown;
+static pl_ble_confirm_stats_t s_conf_stats = {.abandoned_min_ms = 0xFFFFFFFFu};
+static volatile uint32_t s_req_confirm; // pl_ble_confirm_req_pack(); 0 = none
 static volatile uint32_t s_req_forget_mask; // bit i = slot i, bit 31 = every phone
 static bool s_phones_dirty = true;
 static pl_ble_phones_t s_pub;
@@ -153,6 +162,7 @@ static void publish_phones(void) {
     pl_ble_phones_t now;
     memset(&now, 0, sizeof(now));
     now.window_open = s_window.open;
+    now.confirm_gen = pl_ble_confirm_gen(&s_confirm);
     int con_slot = s_con != HCI_CON_HANDLE_INVALID && !s_revoked ? sm_le_device_index(s_con) : -1;
     int max = le_device_db_max_count();
     for (int i = 0; i < max && now.count < PL_BLE_PHONES_MAX; i++) {
@@ -185,6 +195,10 @@ void pl_ble_control_request_allow(void) {
     __atomic_store_n(&s_req_allow, 1, __ATOMIC_RELEASE);
 }
 
+void pl_ble_control_request_confirm(uint8_t gen, bool accept) {
+    __atomic_store_n(&s_req_confirm, pl_ble_confirm_req_pack(gen, accept), __ATOMIC_RELEASE);
+}
+
 void pl_ble_control_request_forget(uint8_t slot) {
     uint32_t bit = slot == 0xFFu ? (1u << 31) : (slot < 31 ? (1u << slot) : 0u);
     if (bit != 0) {
@@ -192,7 +206,46 @@ void pl_ble_control_request_forget(uint8_t slot) {
     }
 }
 
+// End the pending request (BTstack context). Publishes at once so core sees the
+// generation clear without waiting for the 250 ms tick. An accept resets the rate
+// limit; every other end is one failure (design 2.2, 4.3).
+static void confirm_finish(bool accepted, pl_ble_end_t why, const char *what) {
+    if (!s_confirm.active) {
+        return;
+    }
+    uint64_t now = now_us();
+    uint32_t ms = pl_ble_elapsed_ms(s_confirm.start_us, now);
+    if (accepted) {
+        pl_ble_confirm_stats_accept(&s_conf_stats, ms);
+        pl_ble_cooldown_reset(&s_cooldown);
+    } else {
+        pl_ble_confirm_stats_end(&s_conf_stats, why, ms);
+        pl_ble_cooldown_fail(&s_cooldown, now);
+    }
+    pl_log("ble: confirm gen=%u %s after %lu ms (fails=%u%s)\r\n", s_confirm.gen, what, (unsigned long)ms,
+           s_cooldown.fails, pl_ble_cooldown_active(&s_cooldown, now) ? ", cooldown" : "");
+    pl_ble_confirm_end(&s_confirm);
+    s_confirm_con = HCI_CON_HANDLE_INVALID;
+    publish_phones();
+}
+
+// Decline the held confirm and drop the link (ignored, timed out, switched off).
+static void confirm_decline(pl_ble_end_t why, const char *what) {
+    hci_con_handle_t h = s_confirm_con;
+    if (!s_confirm.active) {
+        return;
+    }
+    confirm_finish(false, why, what);
+    if (h != HCI_CON_HANDLE_INVALID) {
+        sm_bonding_decline(h);
+        gap_disconnect(h);
+    }
+}
+
 static void do_forget(uint32_t mask) {
+    if ((mask & (1u << 31)) != 0) {
+        confirm_decline(PL_BLE_END_OFF, "ended by forget-all");
+    }
     int max = le_device_db_max_count();
     for (int i = 0; i < max; i++) {
         if (!(mask & (1u << 31)) && !(mask & (1u << i))) {
@@ -218,9 +271,7 @@ static void apply_adv(void) {
         return;
     }
     bool inquiry = pl_bt_inquiry_active() || pl_bt_scan_wanted();
-    pl_ble_adv_t want = pl_ble_adv_decide(
-        (uint8_t)le_device_db_count(), window_open(), s_con != HCI_CON_HANDLE_INVALID, inquiry
-    );
+    pl_ble_adv_t want = pl_ble_adv_decide(s_enabled, window_open(), s_con != HCI_CON_HANDLE_INVALID, inquiry);
     if (want == s_adv_applied) {
         return;
     }
@@ -391,6 +442,15 @@ static uint8_t hello_state(hci_con_handle_t con) {
     if (le_device_db_count() >= PL_BLE_PHONE_MAX) {
         st |= PL_BLE_HELLO_SLOTS_FULL;
     }
+    if (pl_ble_confirm_ok(s_enabled, (uint8_t)le_device_db_count(), pl_ble_cooldown_active(&s_cooldown, now_us()))) {
+        st |= PL_BLE_HELLO_CONFIRM_OK;
+    }
+    if (con == s_con && s_confirm.active) {
+        st |= PL_BLE_HELLO_CONFIRM_PENDING;
+    }
+#if !PL_BOARD_HAS_DISPLAY
+    st |= PL_BLE_HELLO_HEADLESS;
+#endif
     if (con == s_con && pl_ble_params_slowed(&s_params)) {
         st |= PL_BLE_HELLO_SLOWED;
     }
@@ -462,8 +522,10 @@ static void on_connected(hci_con_handle_t h, uint16_t interval, uint8_t latency)
     s_adv_applied = (pl_ble_adv_t)0xFF;
     pl_log("ble: connected h=0x%04x itv=%u lat=%u\r\n", h, interval, latency);
     // Ask the phone to pair: Chrome on Android may never make the protected ATT
-    // access that would otherwise start it. Window open + free slot only.
-    if (pl_ble_should_request_pairing(window_open(), (uint8_t)le_device_db_count())) {
+    // access that would otherwise start it. Only when a pairing could succeed.
+    if (pl_ble_should_request_pairing(
+            s_enabled, window_open(), (uint8_t)le_device_db_count(), pl_ble_cooldown_active(&s_cooldown, now_us())
+        )) {
         sm_request_pairing(h);
         pl_log("ble: security request sent\r\n");
     }
@@ -472,6 +534,13 @@ static void on_connected(hci_con_handle_t h, uint16_t interval, uint8_t latency)
 static void on_disconnected(uint8_t reason) {
     pl_log("ble: disconnected reason=0x%02x (requests=%lu dropped_tx=%lu)\r\n", reason, (unsigned long)s_requests,
            (unsigned long)s_dropped_tx);
+    if (s_confirm.active) {
+        // The risk of the held confirm (proof item 2): the phone went away before any
+        // answer. The reason code says whether Android gave up (0x08 timeout, 0x13
+        // remote user terminated, 0x16 local host) and the log carries the elapsed time.
+        pl_log("ble: confirm abandoned by disconnect reason=0x%02x\r\n", reason);
+        confirm_finish(false, PL_BLE_END_ABANDONED, "abandoned (link lost)");
+    }
     s_con = HCI_CON_HANDLE_INVALID;
     pl_ble_rx_reset(&s_rx);
     pl_ble_tx_cancel(&s_tx);
@@ -604,17 +673,36 @@ static void sm_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t size
     case SM_EVENT_JUST_WORKS_REQUEST: {
         hci_con_handle_t h = sm_event_just_works_request_get_handle(packet);
         int bonded = le_device_db_count();
-        pl_ble_pair_decision_t d = pl_ble_pair_decide_link(h == s_con, window_open(), (uint8_t)bonded);
+        pl_ble_pair_decision_t d = pl_ble_pair_decide(
+            h == s_con, s_enabled, window_open(), (uint8_t)bonded, pl_ble_cooldown_active(&s_cooldown, now_us())
+        );
         if (PL_BLE_DEV_OPEN || d == PL_BLE_PAIR_ACCEPT) {
             s_bonded_at_pair_start = bonded;
             sm_just_works_confirm(h);
             pl_log("ble: pairing accepted (window)\r\n");
+        } else if (d == PL_BLE_PAIR_PENDING) {
+            // Hold the confirm for a human on the dongle (design 2.1): nothing is
+            // written to flash until they say yes.
+            if (s_confirm.active) {
+                confirm_finish(false, PL_BLE_END_ABANDONED, "superseded by a new request");
+            }
+            s_bonded_at_pair_start = bonded;
+            s_confirm_con = h;
+            uint8_t gen = pl_ble_confirm_begin(&s_confirm, now_us());
+            s_cooldown.last_us = s_confirm.start_us;
+            s_conf_stats.started++;
+            pl_log("ble: confirm pending gen=%u (15 s)\r\n", gen);
+            publish_phones();
         } else {
             sm_bonding_decline(h);
             gap_disconnect(h); // a declined pairing ends the link at once
+            if (d == PL_BLE_PAIR_DECLINE_COOLDOWN) {
+                s_conf_stats.cooldown_declines++;
+            }
             pl_log("ble: pairing declined (%s)\r\n", d == PL_BLE_PAIR_DECLINE_FULL         ? "all phone slots taken"
                        : d == PL_BLE_PAIR_DECLINE_OTHER_LINK ? "not the live link"
-                                                             : "window closed");
+                       : d == PL_BLE_PAIR_DECLINE_OFF        ? "phone control off"
+                                                             : "cooldown");
         }
         break;
     }
@@ -634,6 +722,11 @@ static void sm_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t size
                 pl_log("ble: allow window closed (pairing complete)\r\n");
             }
         } else if (h == s_con) {
+            if (s_confirm.active) {
+                pl_log("ble: confirm abandoned by SMP failure status=%u reason=%u\r\n", status,
+                       sm_event_pairing_complete_get_reason(packet));
+                confirm_finish(false, PL_BLE_END_ABANDONED, "abandoned (pairing failed)");
+            }
             gap_disconnect(h);
         }
         s_phones_dirty = true;
@@ -656,6 +749,19 @@ static void debug_stat(void) {
     pl_log("ble: stat rtt n=%u p50=%lu us p95=%lu us (requests=%lu dropped_tx=%lu)\r\n", (unsigned)s_rtt.count,
            (unsigned long)pl_ble_rtt_pct(&s_rtt, 50), (unsigned long)pl_ble_rtt_pct(&s_rtt, 95),
            (unsigned long)s_requests, (unsigned long)s_dropped_tx);
+    debug_stat_confirm();
+}
+
+static void debug_stat_confirm(void) {
+    const pl_ble_confirm_stats_t *c = &s_conf_stats;
+    pl_log("ble: stat confirm started=%lu accepted=%lu ignored=%lu timeout=%lu abandoned=%lu off=%lu stale=%lu cooldown_declines=%lu\r\n",
+           (unsigned long)c->started, (unsigned long)c->accepted, (unsigned long)c->ignored, (unsigned long)c->timeouts,
+           (unsigned long)c->abandoned, (unsigned long)c->off, (unsigned long)c->stale_answers,
+           (unsigned long)c->cooldown_declines);
+    pl_log("ble: stat confirm abandoned_last=%lu ms abandoned_min=%ld ms accepted_last=%lu ms accepted_max=%lu ms fails=%u pending_gen=%u\r\n",
+           (unsigned long)c->abandoned_last_ms, c->abandoned_min_ms == 0xFFFFFFFFu ? -1L : (long)c->abandoned_min_ms,
+           (unsigned long)c->accepted_last_ms, (unsigned long)c->accepted_max_ms, s_cooldown.fails,
+           pl_ble_confirm_gen(&s_confirm));
 }
 
 void pl_ble_control_debug_params(uint16_t itv_min, uint16_t itv_max, uint16_t latency, uint16_t timeout) {
@@ -694,6 +800,7 @@ static void timer_handler(btstack_timer_source_t *ts) {
     if (__atomic_exchange_n(&s_req_allow, 0, __ATOMIC_ACQ_REL) != 0) {
         if (s_working && pl_ble_can_open_window((uint8_t)le_device_db_count())) {
             pl_ble_window_open(&s_window, now);
+            pl_ble_cooldown_reset(&s_cooldown); // an op 28 window starts the rate limit over
             s_adv_applied = (pl_ble_adv_t)0xFF;
             s_phones_dirty = true;
             pl_log("ble: allow window open 60 s\r\n");
@@ -705,6 +812,28 @@ static void timer_handler(btstack_timer_source_t *ts) {
             pl_log("ble: allow request refused (%s)\r\n", s_working ? "slots full" : "stack down");
         }
     }
+    uint32_t answer = __atomic_exchange_n(&s_req_confirm, 0, __ATOMIC_ACQ_REL);
+    if ((answer & PL_BLE_CONFIRM_REQ_VALID) != 0) {
+        bool accept = (answer & 0x100u) != 0;
+        switch (pl_ble_confirm_answer(&s_confirm, (uint8_t)(answer & 0xFFu), accept)) {
+        case PL_BLE_ANSWER_ACCEPT:
+            sm_just_works_confirm(s_confirm_con);
+            confirm_finish(true, PL_BLE_END_IGNORED, "accepted");
+            break;
+        case PL_BLE_ANSWER_DECLINE:
+            confirm_decline(PL_BLE_END_IGNORED, "ignored");
+            break;
+        case PL_BLE_ANSWER_STALE:
+            s_conf_stats.stale_answers++;
+            pl_log("ble: confirm answer gen=%u ignored (pending gen=%u)\r\n", (unsigned)(answer & 0xFFu),
+                   pl_ble_confirm_gen(&s_confirm));
+            break;
+        }
+    }
+    if (pl_ble_confirm_expired(&s_confirm, now)) {
+        confirm_decline(PL_BLE_END_TIMEOUT, "timed out");
+    }
+    pl_ble_cooldown_tick(&s_cooldown, now);
     uint32_t forget = __atomic_exchange_n(&s_req_forget_mask, 0, __ATOMIC_ACQ_REL);
     if (forget != 0) {
         do_forget(forget);

@@ -137,6 +137,17 @@ pub struct Recognizer {
 impl Recognizer {
     /// Feeds one sample. `double_mapped` false removes the double-press wait,
     /// so a single press fires on release.
+    /// Forgets any press in progress: a press already down, or a single still
+    /// waiting out the double gap, fires nothing (it must be released first).
+    fn reset_unarmed(&mut self) {
+        self.state = PressState::Unarmed;
+    }
+
+    /// The current press was used up elsewhere: its release fires nothing.
+    fn set_spent(&mut self) {
+        self.state = PressState::Spent;
+    }
+
     pub fn sample(&mut self, pressed: bool, now_us: u64, double_mapped: bool) -> Option<Gesture> {
         match self.state {
             PressState::Unarmed | PressState::Spent => {
@@ -234,6 +245,9 @@ pub enum LedBase {
     Pairing = 1,
     /// The headset microphone is live.
     Voice = 2,
+    /// A phone is asking to pair and waits for the button (bead
+    /// `pico-link-l838.22.3`): outranks every other base.
+    PhoneAsking = 3,
 }
 
 /// How an action went.
@@ -262,6 +276,16 @@ pub(crate) struct HwButton {
     pub(super) map_save_pending: bool,
     pub(super) cue: Option<LedCue>,
     pub(super) pair_new: super::radio_actions::PairNew,
+    pub(super) ask: PhoneAsk,
+}
+
+/// The button's part in a pending phone request (design 2026-12-17 section 3).
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct PhoneAsk {
+    /// A release was seen since the request began: the next press-down is a new one.
+    armed: bool,
+    /// The request was answered (by the button or the modal); only once.
+    pub(super) answered: bool,
 }
 
 impl App {
@@ -296,7 +320,9 @@ impl App {
 
     #[must_use]
     pub fn led_base(&self) -> LedBase {
-        if self.button.pair_new.active() {
+        if self.phone_confirm_pending().is_some() && !self.button.ask.answered {
+            LedBase::PhoneAsking
+        } else if self.button.pair_new.active() {
             LedBase::Pairing
         } else if self.mic_live() {
             LedBase::Voice
@@ -309,6 +335,10 @@ impl App {
     /// clock [`App::tick`] takes. `usb_mounted` gates the media-key actions.
     pub fn button_sample(&mut self, pressed: bool, usb_mounted: bool, now_us: u64) {
         self.poll_pair_new(now_us);
+        if let Some(gen) = self.phone_confirm_pending() {
+            self.button_phone_sample(gen, pressed);
+            return;
+        }
         let double_mapped = self.button.map.double != ButtonAction::None;
         let Some(gesture) = self.button.recognizer.sample(pressed, now_us, double_mapped) else {
             return;
@@ -326,6 +356,41 @@ impl App {
             Outcome::Done => LedCue::Ack(gesture),
             Outcome::Unavailable => LedCue::Reject,
         });
+    }
+
+    /// A phone request appeared (`new` != 0) or ended (`new` == 0). A new request
+    /// drops any press in flight, so a click that began before it counts for
+    /// nothing (design section 3 rule 1); one that ends unanswered (timeout, the
+    /// phone gave up) is a Reject on the LED.
+    pub(super) fn on_phone_request_change(&mut self, old: u8, new: u8) {
+        if new != 0 {
+            self.button.recognizer.reset_unarmed();
+            self.button.ask = PhoneAsk::default();
+        } else {
+            if old != 0 && !self.button.ask.answered {
+                self.button.cue = Some(LedCue::Reject);
+            }
+            self.button.ask = PhoneAsk::default();
+        }
+    }
+
+    /// While a request is pending every sample goes here and none to gestures: the
+    /// first press-down after a release accepts it, on the edge (no double-press
+    /// wait, no long press). The press is consumed: the recogniser is left `Spent`
+    /// so its release fires nothing, and no binding runs.
+    fn button_phone_sample(&mut self, gen: u8, pressed: bool) {
+        if !pressed {
+            self.button.ask.armed = true;
+            return;
+        }
+        if !self.button.ask.armed || self.button.ask.answered {
+            return;
+        }
+        self.button.ask.answered = true;
+        self.commands.borrow_mut().push_back(Command::PhoneConfirm { gen, accept: true });
+        self.button.recognizer.set_spent();
+        // Hold, not Single: a 100 ms inversion is the pattern's own flash width.
+        self.button.cue = Some(LedCue::Ack(Gesture::Long));
     }
 
     fn run_button_action(&mut self, action: ButtonAction, usb_mounted: bool, now_us: u64) -> Outcome {

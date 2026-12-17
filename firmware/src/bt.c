@@ -2819,6 +2819,17 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             pl_log("BT: PL_CMD_PHONE_ALLOW ignored (no BLE control in this build)\r\n");
 #endif
             break;
+        case PL_COMMAND_TAG_PHONE_CONFIRM:
+            // Bead pico-link-l838.22.3: the button press (or the screen modal) answers
+            // the pending phone request; C drops an answer for a stale generation.
+#if PL_BLE_CONTROL
+            pl_log("BT: PL_CMD_PHONE_CONFIRM gen=%u accept=%u\r\n", (unsigned)command.payload.phone_confirm.gen,
+                   (unsigned)command.payload.phone_confirm.accept);
+            pl_ble_control_request_confirm(command.payload.phone_confirm.gen, command.payload.phone_confirm.accept != 0);
+#else
+            pl_log("BT: PL_CMD_PHONE_CONFIRM ignored (no BLE control in this build)\r\n");
+#endif
+            break;
         case PL_COMMAND_TAG_PHONE_FORGET:
 #if PL_BLE_CONTROL
             pl_log("BT: PL_CMD_PHONE_FORGET slot=%u\r\n", (unsigned)command.payload.phone_forget.slot);

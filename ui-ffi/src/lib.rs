@@ -2228,6 +2228,20 @@ pub struct PlPhonesPayload {
     pub window_open: u8,
     pub count: u8,
     pub phones: [PlPhoneSlot; 4],
+    /// Generation (1..=255) of the phone request waiting for a human on the
+    /// dongle, `0` = none (bead `pico-link-l838.22.3`). Appended; C sets it.
+    pub confirm_gen: u8,
+}
+
+/// Payload of `PlCommandTag::PhoneConfirm` (bead `pico-link-l838.22.3`): the answer
+/// to the pending phone request shown for generation `gen`. C ignores a `gen` that is
+/// no longer the pending one.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlPhoneConfirmPayload {
+    pub gen: u8,
+    /// `1` lets the phone pair, `0` declines it.
+    pub accept: u8,
 }
 
 /// Payload of `PlCommandTag::PhoneForget`: the slot to forget, `0xFF` = all.
@@ -3970,7 +3984,7 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             let payload = unsafe { event.payload.phones };
             let n = usize::from(payload.count).min(payload.phones.len());
             let phones = payload.phones[..n].iter().map(|p| pico_link_core::app::PhoneEntry { slot: p.slot, flags: p.flags, id_tail: p.id_tail }).collect();
-            Event::PhonesChanged { window_open: payload.window_open != 0, phones }
+            Event::PhonesChanged { window_open: payload.window_open != 0, confirm_gen: payload.confirm_gen, phones }
         }
         PlEventTag::UsbHideLoaded => {
             // SAFETY: `tag` says this union holds `usb_hide`, a single `u8`, so
@@ -4252,6 +4266,10 @@ pub enum PlCommandTag {
     /// Drained from `App::take_usb_hide_to_save`. See [`PlUsbHidePayload`].
     /// Additive: no [`PL_COMMAND_ABI_VERSION`] bump.
     SetUsbHide = 28,
+    /// Bead `pico-link-l838.22.3`: answer the pending phone request (the button
+    /// press on a headless board, the modal on a screen board). See
+    /// [`PlPhoneConfirmPayload`]. Additive: no [`PL_COMMAND_ABI_VERSION`] bump.
+    PhoneConfirm = 29,
 }
 
 /// [`PlCommand`]'s payload when `tag == PlCommandTag::Connect`.
@@ -4474,6 +4492,8 @@ pub union PlCommandPayload {
     pub usb_class: PlUsbClassPayload,
     /// See [`PlPhoneForgetPayload`].
     pub phone_forget: PlPhoneForgetPayload,
+    /// See [`PlPhoneConfirmPayload`].
+    pub phone_confirm: PlPhoneConfirmPayload,
 }
 
 /// ABI version [`PlCommand`] consumers (C call sites, i.e. `bt.c`'s poll
@@ -4654,6 +4674,11 @@ fn pl_command_from(command: Command) -> PlCommand {
         },
         Command::AckUsbClassResult => PlCommand { version: PL_COMMAND_ABI_VERSION, tag: PlCommandTag::AckUsbClassResult, payload: PlCommandPayload { usb_class: PlUsbClassPayload { class_id: 0 } } },
         Command::PhoneAllow => PlCommand { version: PL_COMMAND_ABI_VERSION, tag: PlCommandTag::PhoneAllow, payload: PlCommandPayload { phone_forget: PlPhoneForgetPayload { slot: 0 } } },
+        Command::PhoneConfirm { gen, accept } => PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::PhoneConfirm,
+            payload: PlCommandPayload { phone_confirm: PlPhoneConfirmPayload { gen, accept: u8::from(accept) } },
+        },
         Command::PhoneForget { slot } => PlCommand {
             version: PL_COMMAND_ABI_VERSION,
             tag: PlCommandTag::PhoneForget,
@@ -5340,6 +5365,8 @@ pub const PL_LED_CUE_VALUE_BASE: u8 = 0x10;
 pub const PL_LED_BASE_STATUS: u8 = 0;
 pub const PL_LED_BASE_PAIRING: u8 = 1;
 pub const PL_LED_BASE_VOICE: u8 = 2;
+/// A phone is asking to pair and waits for the button (bead `pico-link-l838.22.3`).
+pub const PL_LED_BASE_PHONE_ASKING: u8 = 3;
 
 #[allow(dead_code)]
 const LED_WIRE_MATCHES_CORE: () = {
@@ -5353,6 +5380,7 @@ const LED_WIRE_MATCHES_CORE: () = {
     assert!(PL_LED_BASE_STATUS == core_app::LedBase::Status as u8);
     assert!(PL_LED_BASE_PAIRING == core_app::LedBase::Pairing as u8);
     assert!(PL_LED_BASE_VOICE == core_app::LedBase::Voice as u8);
+    assert!(PL_LED_BASE_PHONE_ASKING == core_app::LedBase::PhoneAsking as u8);
 };
 
 /// One raw sample of the hardware button, about every 50 ms, with the same
@@ -6564,11 +6592,12 @@ mod tests {
                     version: PL_EVENT_ABI_VERSION,
                     tag: PlEventTag::PhonesChanged as u32,
                     // count 9 is clamped to the 4 slots that exist.
-                    payload: PlEventPayload { phones: PlPhonesPayload { window_open: 1, count: 9, phones: slots } },
+                    payload: PlEventPayload { phones: PlPhonesPayload { window_open: 1, count: 9, phones: slots, confirm_gen: 7 } },
                 },
             );
             let phones = (*ui).app.model().phones.clone().expect("reported");
             assert!(phones.window_open);
+            assert_eq!(phones.confirm_gen, 7);
             assert_eq!(phones.phones.len(), 4);
             assert_eq!(phones.phones[0].id_tail, [0xAB, 0xCD]);
             let mut out = [0u8; pico_link_core::app::MAX_OP_STATUS_LEN];
@@ -6580,6 +6609,12 @@ mod tests {
             pl_ui_destroy(ui);
         }
         assert_eq!(pl_command_from(Command::PhoneAllow).tag as u32, PlCommandTag::PhoneAllow as u32);
+        let confirm = pl_command_from(Command::PhoneConfirm { gen: 9, accept: true });
+        assert_eq!(confirm.tag as u32, PlCommandTag::PhoneConfirm as u32);
+        // SAFETY: the tag says the union holds `phone_confirm`.
+        unsafe {
+            assert_eq!((confirm.payload.phone_confirm.gen, confirm.payload.phone_confirm.accept), (9, 1));
+        }
     }
 
     /// A 240x240 ui: the art layouts only exist on a real-sized panel.

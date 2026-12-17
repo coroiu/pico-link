@@ -15,6 +15,13 @@ typedef struct {
 } pl_led_cue_state_t;
 
 static inline bool pl_led_base_on(uint8_t base, bool streaming, bool connected, uint64_t now_us) {
+    if (base == PL_LED_BASE_PHONE_ASKING) {
+        // Bead l838.22.3 (UX 2026-12-17 3.1): a phone is asking to pair. Dark, a
+        // double flash per second (100 on, 100 off, 100 on, 700 off): 20% duty,
+        // unlike any status pattern, outranks every base.
+        const uint64_t t = now_us % 1000000u;
+        return t < 100000u || (t >= 200000u && t < 300000u);
+    }
     if (base == PL_LED_BASE_PAIRING) {
         return now_us % 250000u < 125000u;
     }

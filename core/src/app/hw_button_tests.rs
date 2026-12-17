@@ -519,3 +519,116 @@ fn library_carries_the_map_as_a_tail_and_bumps_its_rev() {
     assert_ne!(u16::from_le_bytes([buf[4], buf[5]]), rev);
     assert!(app.take_button_map_to_save().is_none(), "a boot load never saves");
 }
+
+// --- A phone asking to pair (bead pico-link-l838.22.3, design 2026-12-17 section 3) ---
+
+impl Rig {
+    fn phone_request(&mut self, gen: u8) {
+        self.app.handle_event(Event::PhonesChanged { window_open: false, confirm_gen: gen, phones: Vec::new() });
+    }
+}
+
+#[test]
+fn a_press_while_a_phone_asks_accepts_on_the_edge_and_fires_no_binding() {
+    let mut rig = Rig::new();
+    rig.map(ButtonAction::VoiceToggle);
+    rig.phone_request(3);
+    assert_eq!(rig.app.led_base(), LedBase::PhoneAsking);
+    rig.hold(false, 100); // armed by a release
+    rig.hold(true, 50); // the press-down edge
+    assert_eq!(rig.commands(), vec![Command::PhoneConfirm { gen: 3, accept: true }]);
+    assert_eq!(rig.cue(), Some(LedCue::Ack(Gesture::Long)), "300 ms Hold, not the pattern's own flash width");
+    assert_ne!(rig.app.led_base(), LedBase::PhoneAsking, "answered: the light stops asking");
+    rig.hold(true, 1500); // still held: no long press, no second answer
+    rig.hold(false, 100);
+    rig.hold(true, 100); // a second click while C has not cleared it yet
+    assert!(rig.commands().is_empty());
+    rig.phone_request(0);
+    rig.hold(false, 500);
+    assert!(rig.commands().is_empty(), "the consumed press fires no binding when it ends");
+    assert_eq!(rig.cue(), None, "answered requests end with no Reject");
+}
+
+#[test]
+fn a_press_already_down_when_the_request_appears_does_not_count() {
+    let mut rig = Rig::new();
+    rig.hold(true, 100);
+    rig.phone_request(1);
+    rig.hold(true, 300);
+    assert!(rig.commands().is_empty(), "held through the request start: dropped");
+    rig.hold(false, 100);
+    rig.hold(true, 100);
+    assert_eq!(rig.commands(), vec![Command::PhoneConfirm { gen: 1, accept: true }]);
+}
+
+#[test]
+fn the_first_click_of_a_double_press_waiting_in_the_gap_is_dropped_by_a_new_request() {
+    let mut rig = Rig::new();
+    rig.hold(true, 100);
+    rig.hold(false, 100); // Gap: the single is still waiting for a second click
+    rig.phone_request(2);
+    rig.hold(false, 600);
+    // Without the reset the single (Play/pause) would fire once the gap expired.
+    assert!(rig.commands().is_empty());
+    rig.phone_request(0);
+    rig.hold(false, 500);
+    assert!(rig.commands().is_empty(), "and it does not fire after the request either");
+}
+
+#[test]
+fn a_request_for_a_newer_generation_is_answered_with_that_generation() {
+    let mut rig = Rig::new();
+    rig.phone_request(7);
+    rig.phone_request(8);
+    rig.hold(false, 100);
+    rig.hold(true, 100);
+    assert_eq!(rig.commands(), vec![Command::PhoneConfirm { gen: 8, accept: true }]);
+}
+
+#[test]
+fn an_unanswered_request_ends_with_a_reject_and_the_next_press_runs_its_binding() {
+    let mut rig = Rig::new();
+    rig.phone_request(4);
+    rig.hold(false, 300);
+    rig.phone_request(0); // timed out in C
+    assert_eq!(rig.cue(), Some(LedCue::Reject));
+    assert_eq!(rig.app.led_base(), LedBase::Status);
+    rig.map(ButtonAction::PlayPause);
+    rig.hold(false, 100); // the recogniser re-arms on a release
+    rig.single();
+    assert_eq!(rig.commands(), vec![Command::HostMediaKey { usage: MEDIA_USAGE_PLAY_PAUSE }]);
+}
+
+#[test]
+fn outside_a_request_the_button_is_unchanged_and_the_phone_ask_outranks_pairing() {
+    let mut rig = Rig::with_paired(&[A]);
+    rig.start_pairing();
+    rig.phone_request(5);
+    assert_eq!(rig.app.led_base(), LedBase::PhoneAsking);
+    rig.phone_request(0);
+    assert_eq!(rig.app.led_base(), LedBase::Pairing);
+}
+
+#[test]
+fn the_modal_answer_is_sent_once_for_the_pending_generation() {
+    let mut rig = Rig::new();
+    assert!(!rig.app.answer_phone_request(true), "nothing pending");
+    rig.phone_request(9);
+    assert_eq!(rig.app.phone_confirm_pending(), Some(9));
+    assert!(rig.app.answer_phone_request(false));
+    assert!(!rig.app.answer_phone_request(true), "one answer per request");
+    assert_eq!(rig.commands(), vec![Command::PhoneConfirm { gen: 9, accept: false }]);
+    rig.phone_request(10);
+    assert!(rig.app.answer_phone_request(true), "a new request can be answered again");
+}
+
+#[test]
+fn the_library_tail_marks_a_pending_request_in_window_state_bit_1() {
+    use crate::app::PhonesState;
+    let mut bytes = alloc::vec![0u8; crate::app::library::OFF_LEN + 2];
+    crate::app::phones::append_phones_tail(&mut bytes, &PhonesState::from_wire(true, &[]).with_confirm_gen(2));
+    assert_eq!(bytes[crate::app::library::OFF_LEN + 2], 0b11, "window open and pending");
+    let mut bytes = alloc::vec![0u8; crate::app::library::OFF_LEN + 2];
+    crate::app::phones::append_phones_tail(&mut bytes, &PhonesState::from_wire(false, &[]));
+    assert_eq!(bytes[crate::app::library::OFF_LEN + 2], 0);
+}

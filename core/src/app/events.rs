@@ -155,6 +155,10 @@ pub enum Command {
     /// Bead `pico-link-l838.4`: forget one bonded phone (`slot`) or all of them
     /// (`0xFF`), disconnecting it if it is connected (HOST_OP 29).
     PhoneForget { slot: u8 },
+    /// Bead `pico-link-l838.22.3`: answer the pending phone request shown for
+    /// generation `gen` (`accept` false = decline and drop the phone). C ignores a
+    /// stale generation.
+    PhoneConfirm { gen: u8, accept: bool },
 }
 
 /// Why a connect attempt failed, as reported by C over
@@ -603,7 +607,7 @@ pub enum Event {
     UsbClassStatus { active: u8, committed: u8, trial: u8, last_result: u8, modes_supported: u8, last_trial: u8 },
     /// Bead `pico-link-l838.4`: the allow window and the bonded phones, pushed by
     /// C at boot and on any change. Only a BLE-control build sends it.
-    PhonesChanged { window_open: bool, phones: alloc::vec::Vec<super::PhoneEntry> },
+    PhonesChanged { window_open: bool, confirm_gen: u8, phones: alloc::vec::Vec<super::PhoneEntry> },
     /// C's flash-backed store finished loading the NOW PLAYING settings
     /// (`PL:S:4`, bead `pico-link-24wp.23`): one packed byte, decoded by
     /// [`crate::np_settings::NowPlayingSettings::from_wire`].

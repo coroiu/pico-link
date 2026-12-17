@@ -293,6 +293,10 @@ static inline bool pl_ble_tx_expired(const pl_ble_tx_t *tx, uint64_t now_us) {
 #define PL_BLE_HELLO_WINDOW_OPEN (1u << 1) // a phone may be added now (l838.4)
 #define PL_BLE_HELLO_SLOTS_FULL (1u << 2)  // PL_BLE_PHONE_MAX phones are bonded
 #define PL_BLE_HELLO_SLOWED (1u << 3)      // link held at the audio interval (br0j)
+// l838.22.3 (phone-initiated pairing, design 2026-12-17 4.5):
+#define PL_BLE_HELLO_CONFIRM_OK (1u << 4)      // a new phone can pair now with a confirm on the dongle
+#define PL_BLE_HELLO_CONFIRM_PENDING (1u << 5) // this link is waiting for the confirm
+#define PL_BLE_HELLO_HEADLESS (1u << 6)        // the confirm is "press the button" (else the screen)
 
 static inline uint16_t pl_ble_max_frag(uint16_t att_mtu) {
     if (att_mtu < 23) {
@@ -331,26 +335,22 @@ static inline bool pl_ble_link_authorised(bool encrypted, bool bonded, bool dev_
 typedef enum {
     PL_BLE_ADV_OFF = 0,
     PL_BLE_ADV_FAST, // 100 ms: a window is open
-    PL_BLE_ADV_SLOW, // 1.28 s: bonded phones only
+    PL_BLE_ADV_SLOW, // 1.28 s: Phone control on, no window
 } pl_ble_adv_t;
 
 #define PL_BLE_ADV_FAST_UNITS 0x00A0u // 100 ms in 0.625 ms units
 #define PL_BLE_ADV_SLOW_UNITS 0x0800u // 1.28 s
 
-// Design section 6: advertise only when someone could use it, one phone at a time,
+// Phone-initiated pairing (l838.22.3, design 2026-12-17 4.1): advertise whenever
+// Phone control is on, even with nobody bonded (a new phone pairs from the phone).
+// FAST only while the pre-approval window (host op 28) is open. One phone at a time,
 // and never while a GAP inquiry runs or is wanted (the media hold already starves
-// the controller then).
-static inline pl_ble_adv_t pl_ble_adv_decide(uint8_t bonded_count, bool window_open, bool connected, bool inquiry) {
-    if (connected || inquiry) {
+// the controller then). The bond count no longer matters.
+static inline pl_ble_adv_t pl_ble_adv_decide(bool enabled, bool window_open, bool connected, bool inquiry) {
+    if (!enabled || connected || inquiry) {
         return PL_BLE_ADV_OFF;
     }
-    if (window_open) {
-        return PL_BLE_ADV_FAST;
-    }
-    if (bonded_count > 0) {
-        return PL_BLE_ADV_SLOW;
-    }
-    return PL_BLE_ADV_OFF;
+    return window_open ? PL_BLE_ADV_FAST : PL_BLE_ADV_SLOW;
 }
 
 // Service UUID 642d021e-28db-47d5-a828-64fbf702ca54 as it goes in advertising data
@@ -764,33 +764,47 @@ static inline bool pl_ble_can_open_window(uint8_t bonded_count) {
 }
 
 typedef enum {
-    PL_BLE_PAIR_ACCEPT = 0,
-    PL_BLE_PAIR_DECLINE_CLOSED, // no window open
-    PL_BLE_PAIR_DECLINE_FULL,   // window open but every slot taken
+    PL_BLE_PAIR_ACCEPT = 0,         // window open: confirm at once
+    PL_BLE_PAIR_PENDING,            // hold the confirm for a human on the dongle (l838.22.3)
+    PL_BLE_PAIR_DECLINE_OFF,        // Phone control off
+    PL_BLE_PAIR_DECLINE_COOLDOWN,   // too many recent failed requests: no prompt
+    PL_BLE_PAIR_DECLINE_FULL,       // every slot taken
     PL_BLE_PAIR_DECLINE_OTHER_LINK, // request is for a refused second link, not the live one
 } pl_ble_pair_decision_t;
 
-// The Just Works request: bond only inside the window and only into a free slot.
-static inline pl_ble_pair_decision_t pl_ble_pair_decide(bool window_open, uint8_t bonded_count) {
-    if (!window_open) {
-        return PL_BLE_PAIR_DECLINE_CLOSED;
+// The Just Works request, design 2026-12-17 4.2, first match wins. Only the live
+// link (s_con) may ever pair: a refused second link that is still up for a moment
+// must not be confirmed.
+static inline pl_ble_pair_decision_t pl_ble_pair_decide(
+    bool is_live_link, bool enabled, bool window_open, uint8_t bonded_count, bool cooldown_active
+) {
+    if (!is_live_link) {
+        return PL_BLE_PAIR_DECLINE_OTHER_LINK;
     }
-    return bonded_count < PL_BLE_PHONE_MAX ? PL_BLE_PAIR_ACCEPT : PL_BLE_PAIR_DECLINE_FULL;
+    if (!enabled) {
+        return PL_BLE_PAIR_DECLINE_OFF;
+    }
+    if (bonded_count >= PL_BLE_PHONE_MAX) {
+        return PL_BLE_PAIR_DECLINE_FULL;
+    }
+    if (window_open) {
+        return PL_BLE_PAIR_ACCEPT;
+    }
+    return cooldown_active ? PL_BLE_PAIR_DECLINE_COOLDOWN : PL_BLE_PAIR_PENDING;
 }
 
-// Same, but only the live link (s_con) may ever pair: a refused second link that is
-// still up for a moment must not be confirmed while the window is open.
-static inline pl_ble_pair_decision_t pl_ble_pair_decide_link(bool is_live_link, bool window_open, uint8_t bonded_count) {
-    return is_live_link ? pl_ble_pair_decide(window_open, bonded_count) : PL_BLE_PAIR_DECLINE_OTHER_LINK;
+// hello CONFIRM_OK: a new phone can pair now with a confirm on the dongle.
+static inline bool pl_ble_confirm_ok(bool enabled, uint8_t bonded_count, bool cooldown_active) {
+    return enabled && bonded_count < PL_BLE_PHONE_MAX && !cooldown_active;
 }
 
 // Whether to send an SMP Security Request when a link comes up. Android's Chrome
 // does not start pairing itself until a protected ATT access, which its Web
-// Bluetooth flow may never make, so while the allow window is open and a phone
-// slot is free the dongle asks. A closed window or full slots never asks, so an
-// unknown phone is not prompted.
-static inline bool pl_ble_should_request_pairing(bool window_open, uint8_t bonded_count) {
-    return window_open && bonded_count < PL_BLE_PHONE_MAX;
+// Bluetooth flow may never make, so the dongle asks whenever a pairing could
+// succeed: the window is open, or a confirm is possible. Phone control off, full
+// slots and a cooldown never ask, so an unknown phone is not prompted.
+static inline bool pl_ble_should_request_pairing(bool enabled, bool window_open, uint8_t bonded_count, bool cooldown_active) {
+    return enabled && bonded_count < PL_BLE_PHONE_MAX && (window_open || !cooldown_active);
 }
 
 // An MTU exchange result applies only to the live link.
@@ -821,6 +835,170 @@ static inline pl_ble_link_verdict_t pl_ble_link_verdict(
 // the first one's state.
 static inline bool pl_ble_accept_connection(bool have_connection) {
     return !have_connection;
+}
+
+// --- 7. held confirm, rate limit (bead pico-link-l838.22.3) -----------------------
+//
+// Design 2026-12-17 2 to 4. A new phone pairs from the phone: SMP's Just Works
+// confirm is HELD for up to PL_BLE_CONFIRM_US while a human answers on the dongle
+// (the button on a headless board, a modal on a screen board). Each request has a
+// generation (1..255, 0 = none); an answer is honoured only for the generation it
+// was shown for, so a late press for request N never accepts request N+1.
+
+#define PL_BLE_CONFIRM_US 15000000ull
+// Rate limit (design 4.3): the first two consecutive failures are free, from the
+// third a cooldown of 60 s that doubles per further failure up to 10 min. An
+// accept, an op 28 window, or 10 min with no request resets the count.
+#define PL_BLE_COOLDOWN_FREE 2u
+#define PL_BLE_COOLDOWN_FIRST_US 60000000ull
+#define PL_BLE_COOLDOWN_MAX_US 600000000ull
+#define PL_BLE_COOLDOWN_QUIET_US 600000000ull
+
+typedef struct {
+    uint8_t fails;           // consecutive failed requests
+    uint64_t until_us;       // 0 = no cooldown running
+    uint64_t last_us;        // last request start / failure, for the quiet reset
+} pl_ble_cooldown_t;
+
+static inline bool pl_ble_cooldown_active(const pl_ble_cooldown_t *c, uint64_t now_us) {
+    return c->until_us != 0 && now_us < c->until_us;
+}
+
+static inline void pl_ble_cooldown_reset(pl_ble_cooldown_t *c) {
+    c->fails = 0;
+    c->until_us = 0;
+    c->last_us = 0;
+}
+
+// A request ended without an accept. From the third consecutive failure the
+// cooldown is 60 s, 120 s, 240 s, 480 s, then 600 s.
+static inline void pl_ble_cooldown_fail(pl_ble_cooldown_t *c, uint64_t now_us) {
+    if (c->fails < 255u) {
+        c->fails++;
+    }
+    c->last_us = now_us;
+    if (c->fails > PL_BLE_COOLDOWN_FREE) {
+        uint64_t d = PL_BLE_COOLDOWN_FIRST_US;
+        for (uint8_t i = PL_BLE_COOLDOWN_FREE + 1u; i < c->fails && d < PL_BLE_COOLDOWN_MAX_US; i++) {
+            d *= 2u;
+        }
+        c->until_us = now_us + (d > PL_BLE_COOLDOWN_MAX_US ? PL_BLE_COOLDOWN_MAX_US : d);
+    }
+}
+
+// Quiet reset: 10 min since the last request or failure and no cooldown running.
+static inline void pl_ble_cooldown_tick(pl_ble_cooldown_t *c, uint64_t now_us) {
+    if (c->fails != 0 && !pl_ble_cooldown_active(c, now_us) && now_us - c->last_us >= PL_BLE_COOLDOWN_QUIET_US) {
+        pl_ble_cooldown_reset(c);
+    }
+}
+
+typedef struct {
+    uint8_t gen;           // last generation handed out
+    bool active;
+    uint64_t start_us;
+    uint64_t deadline_us;
+} pl_ble_confirm_t;
+
+static inline uint8_t pl_ble_confirm_gen(const pl_ble_confirm_t *c) {
+    return c->active ? c->gen : 0u;
+}
+
+// A new request: gen 1..255, wrapping past 255 to 1 (0 means none pending).
+static inline uint8_t pl_ble_confirm_begin(pl_ble_confirm_t *c, uint64_t now_us) {
+    c->gen = c->gen >= 255u ? 1u : (uint8_t)(c->gen + 1u);
+    c->active = true;
+    c->start_us = now_us;
+    c->deadline_us = now_us + PL_BLE_CONFIRM_US;
+    return c->gen;
+}
+
+static inline void pl_ble_confirm_end(pl_ble_confirm_t *c) {
+    c->active = false;
+}
+
+static inline bool pl_ble_confirm_expired(const pl_ble_confirm_t *c, uint64_t now_us) {
+    return c->active && now_us >= c->deadline_us;
+}
+
+typedef enum {
+    PL_BLE_ANSWER_STALE = 0, // nothing pending, or another generation: ignored
+    PL_BLE_ANSWER_ACCEPT,
+    PL_BLE_ANSWER_DECLINE,
+} pl_ble_answer_t;
+
+// An answer from core. It counts only for the pending generation.
+static inline pl_ble_answer_t pl_ble_confirm_answer(const pl_ble_confirm_t *c, uint8_t gen, bool accept) {
+    if (!c->active || gen == 0u || gen != c->gen) {
+        return PL_BLE_ANSWER_STALE;
+    }
+    return accept ? PL_BLE_ANSWER_ACCEPT : PL_BLE_ANSWER_DECLINE;
+}
+
+// The one atomic word the thread-context superloop leaves for BTstack's context:
+// bit 16 valid, bit 8 accept, bits 0-7 generation. Latest wins; staleness is
+// decided against the pending generation when it is consumed.
+#define PL_BLE_CONFIRM_REQ_VALID (1u << 16)
+static inline uint32_t pl_ble_confirm_req_pack(uint8_t gen, bool accept) {
+    return PL_BLE_CONFIRM_REQ_VALID | (accept ? 0x100u : 0u) | gen;
+}
+
+// Why a request ended without an accept (debug counters and logs).
+typedef enum {
+    PL_BLE_END_IGNORED = 0, // declined on the dongle
+    PL_BLE_END_TIMEOUT,     // the 15 s ran out
+    PL_BLE_END_ABANDONED,   // the phone dropped the link or SMP failed before any answer
+    PL_BLE_END_OFF,         // Phone control off or forget-all (S2)
+} pl_ble_end_t;
+
+// Key risk of the design (proof item 2): does Android abandon a held Just Works
+// confirm before 15 s? Counted per request, with the elapsed time of each
+// abandonment, for the debug-remote BLESTAT line.
+typedef struct {
+    uint32_t started, accepted, ignored, timeouts, abandoned, off, stale_answers, cooldown_declines;
+    uint32_t abandoned_last_ms; // elapsed of the latest abandonment
+    uint32_t abandoned_min_ms;  // shortest abandonment seen (0xFFFFFFFF = none)
+    uint32_t accepted_last_ms;  // elapsed of the latest accept
+    uint32_t accepted_max_ms;   // longest hold that still ended in an accept
+} pl_ble_confirm_stats_t;
+
+static inline void pl_ble_confirm_stats_init(pl_ble_confirm_stats_t *s) {
+    memset(s, 0, sizeof(*s));
+    s->abandoned_min_ms = 0xFFFFFFFFu;
+}
+
+static inline uint32_t pl_ble_elapsed_ms(uint64_t start_us, uint64_t now_us) {
+    uint64_t ms = now_us >= start_us ? (now_us - start_us) / 1000u : 0u;
+    return ms > 0xFFFFFFFEull ? 0xFFFFFFFEu : (uint32_t)ms;
+}
+
+static inline void pl_ble_confirm_stats_accept(pl_ble_confirm_stats_t *s, uint32_t ms) {
+    s->accepted++;
+    s->accepted_last_ms = ms;
+    if (ms > s->accepted_max_ms) {
+        s->accepted_max_ms = ms;
+    }
+}
+
+static inline void pl_ble_confirm_stats_end(pl_ble_confirm_stats_t *s, pl_ble_end_t why, uint32_t ms) {
+    switch (why) {
+    case PL_BLE_END_IGNORED:
+        s->ignored++;
+        break;
+    case PL_BLE_END_TIMEOUT:
+        s->timeouts++;
+        break;
+    case PL_BLE_END_ABANDONED:
+        s->abandoned++;
+        s->abandoned_last_ms = ms;
+        if (ms < s->abandoned_min_ms) {
+            s->abandoned_min_ms = ms;
+        }
+        break;
+    case PL_BLE_END_OFF:
+        s->off++;
+        break;
+    }
 }
 
 #endif // PICO_LINK_BLE_CONTROL_LOGIC_H

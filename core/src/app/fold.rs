@@ -64,8 +64,8 @@ impl App {
             Event::UsbClassStatus { active, committed, trial, last_result, modes_supported, last_trial } => {
                 self.set_usb_class_status(UsbClassStatus::from_wire(active, committed, trial, last_result, modes_supported, last_trial));
             }
-            Event::PhonesChanged { window_open, phones } => {
-                self.set_phones(super::PhonesState::from_wire(window_open, &phones));
+            Event::PhonesChanged { window_open, confirm_gen, phones } => {
+                self.set_phones(super::PhonesState::from_wire(window_open, &phones).with_confirm_gen(confirm_gen));
             }
             Event::UsbClassLoaded { committed } => {
                 self.set_usb_class_committed(committed);

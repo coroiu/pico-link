@@ -212,12 +212,15 @@ static void test_hello_gate_adv(void) {
     assert(pl_ble_link_authorised(true, true, false));
     assert(pl_ble_link_authorised(false, false, true));
     // Advertising.
-    assert(pl_ble_adv_decide(0, false, false, false) == PL_BLE_ADV_OFF);  // nobody bonded: no airtime
-    assert(pl_ble_adv_decide(1, false, false, false) == PL_BLE_ADV_SLOW);
-    assert(pl_ble_adv_decide(0, true, false, false) == PL_BLE_ADV_FAST);
-    assert(pl_ble_adv_decide(2, true, false, false) == PL_BLE_ADV_FAST);
-    assert(pl_ble_adv_decide(2, true, true, false) == PL_BLE_ADV_OFF);    // connected
-    assert(pl_ble_adv_decide(2, true, false, true) == PL_BLE_ADV_OFF);    // inquiry
+    // l838.22.3: advertise whenever Phone control is on, bonded or not.
+    assert(pl_ble_adv_decide(true, false, false, false) == PL_BLE_ADV_SLOW);
+    assert(pl_ble_adv_decide(true, true, false, false) == PL_BLE_ADV_FAST);
+    assert(pl_ble_adv_decide(true, true, true, false) == PL_BLE_ADV_OFF);   // connected
+    assert(pl_ble_adv_decide(true, true, false, true) == PL_BLE_ADV_OFF);   // inquiry
+    assert(pl_ble_adv_decide(true, false, true, false) == PL_BLE_ADV_OFF);
+    assert(pl_ble_adv_decide(true, false, false, true) == PL_BLE_ADV_OFF);
+    assert(pl_ble_adv_decide(false, false, false, false) == PL_BLE_ADV_OFF); // Phone control off
+    assert(pl_ble_adv_decide(false, true, false, false) == PL_BLE_ADV_OFF);
     // The advertised UUID is the .gatt service UUID, byte-reversed.
     const uint8_t le[16] = PL_BLE_SERVICE_UUID_LE;
     const uint8_t be[16] = {0x64,0x2d,0x02,0x1e,0x28,0xdb,0x47,0xd5,0xa8,0x28,0x64,0xfb,0xf7,0x02,0xca,0x54};
@@ -500,13 +503,6 @@ static void test_window_and_policy(void) {
     pl_ble_window_close(&w);
     assert(!w.open);
 
-    assert(pl_ble_pair_decide(false, 0) == PL_BLE_PAIR_DECLINE_CLOSED);
-    assert(pl_ble_pair_decide(false, 4) == PL_BLE_PAIR_DECLINE_CLOSED);
-    for (uint8_t n = 0; n < PL_BLE_PHONE_MAX; n++) assert(pl_ble_pair_decide(true, n) == PL_BLE_PAIR_ACCEPT);
-    assert(pl_ble_pair_decide(true, PL_BLE_PHONE_MAX) == PL_BLE_PAIR_DECLINE_FULL);
-    assert(pl_ble_pair_decide_link(true, true, 0) == PL_BLE_PAIR_ACCEPT);
-    assert(pl_ble_pair_decide_link(false, true, 0) == PL_BLE_PAIR_DECLINE_OTHER_LINK);
-    assert(pl_ble_pair_decide_link(false, false, 4) == PL_BLE_PAIR_DECLINE_OTHER_LINK);
     assert(pl_ble_mtu_applies(true) && !pl_ble_mtu_applies(false));
     assert(pl_ble_can_open_window(3) && !pl_ble_can_open_window(4));
 }
@@ -534,10 +530,185 @@ static void test_link_watchdog(void) {
 }
 
 static void test_request_pairing(void) {
-    assert(pl_ble_should_request_pairing(true, 0));
-    assert(pl_ble_should_request_pairing(true, PL_BLE_PHONE_MAX - 1));
-    assert(!pl_ble_should_request_pairing(true, PL_BLE_PHONE_MAX));
-    assert(!pl_ble_should_request_pairing(false, 0));
+    // (enabled, window, bonded, cooldown)
+    assert(pl_ble_should_request_pairing(true, true, 0, false));
+    assert(pl_ble_should_request_pairing(true, false, 0, false));                       // confirm possible, no window
+    assert(pl_ble_should_request_pairing(true, false, PL_BLE_PHONE_MAX - 1, false));
+    assert(!pl_ble_should_request_pairing(true, false, PL_BLE_PHONE_MAX, false));        // slots full
+    assert(!pl_ble_should_request_pairing(true, true, PL_BLE_PHONE_MAX, false));
+    assert(!pl_ble_should_request_pairing(true, false, 0, true));                        // cooldown
+    assert(pl_ble_should_request_pairing(true, true, 0, true));                          // a window still asks
+    assert(!pl_ble_should_request_pairing(false, true, 0, false));                       // Phone control off
+}
+
+static void test_pair_decision_table(void) {
+    // pl_ble_pair_decide(live, enabled, window, bonded, cooldown), design 4.2 order.
+    assert(pl_ble_pair_decide(false, true, true, 0, false) == PL_BLE_PAIR_DECLINE_OTHER_LINK);
+    assert(pl_ble_pair_decide(false, false, false, 4, true) == PL_BLE_PAIR_DECLINE_OTHER_LINK); // first row wins
+    assert(pl_ble_pair_decide(true, false, true, 0, false) == PL_BLE_PAIR_DECLINE_OFF);
+    assert(pl_ble_pair_decide(true, true, true, PL_BLE_PHONE_MAX, false) == PL_BLE_PAIR_DECLINE_FULL);
+    assert(pl_ble_pair_decide(true, true, false, PL_BLE_PHONE_MAX, false) == PL_BLE_PAIR_DECLINE_FULL);
+    for (uint8_t n = 0; n < PL_BLE_PHONE_MAX; n++) {
+        assert(pl_ble_pair_decide(true, true, true, n, false) == PL_BLE_PAIR_ACCEPT);  // window: no prompt
+        assert(pl_ble_pair_decide(true, true, true, n, true) == PL_BLE_PAIR_ACCEPT);   // window beats cooldown
+        assert(pl_ble_pair_decide(true, true, false, n, false) == PL_BLE_PAIR_PENDING);
+        assert(pl_ble_pair_decide(true, true, false, n, true) == PL_BLE_PAIR_DECLINE_COOLDOWN);
+    }
+    // hello CONFIRM_OK and the Security Request agree on "a confirm is possible".
+    assert(pl_ble_confirm_ok(true, 0, false));
+    assert(!pl_ble_confirm_ok(false, 0, false));
+    assert(!pl_ble_confirm_ok(true, PL_BLE_PHONE_MAX, false));
+    assert(!pl_ble_confirm_ok(true, 0, true));
+    assert(PL_BLE_HELLO_CONFIRM_OK == 0x10 && PL_BLE_HELLO_CONFIRM_PENDING == 0x20 && PL_BLE_HELLO_HEADLESS == 0x40);
+    uint8_t h[PL_BLE_HELLO_LEN];
+    pl_ble_hello_encode(h, 23, PL_BLE_HELLO_CONFIRM_OK | PL_BLE_HELLO_HEADLESS, 0, 0);
+    assert(h[3] == 0x50);
+}
+
+static void test_cooldown_timeline(void) {
+    pl_ble_cooldown_t c;
+    pl_ble_cooldown_reset(&c);
+    uint64_t t = 1000ull * S;
+    assert(!pl_ble_cooldown_active(&c, t));
+    pl_ble_cooldown_fail(&c, t);       // 1st: free
+    assert(!pl_ble_cooldown_active(&c, t) && c.fails == 1);
+    pl_ble_cooldown_fail(&c, t);       // 2nd: free
+    assert(!pl_ble_cooldown_active(&c, t) && c.fails == 2);
+    pl_ble_cooldown_fail(&c, t);       // 3rd: 60 s
+    assert(pl_ble_cooldown_active(&c, t) && c.until_us == t + 60 * S);
+    assert(pl_ble_cooldown_active(&c, t + 60 * S - 1) && !pl_ble_cooldown_active(&c, t + 60 * S));
+    // Each further failure doubles: 120, 240, 480, then the 600 s cap, and stays there.
+    const uint64_t want[] = {120, 240, 480, 600, 600, 600};
+    for (unsigned i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+        t = c.until_us;
+        pl_ble_cooldown_fail(&c, t);
+        assert(c.until_us == t + want[i] * S);
+    }
+    // The count saturates rather than wrapping into "free" failures.
+    for (int i = 0; i < 400; i++) pl_ble_cooldown_fail(&c, t);
+    assert(c.fails == 255 && c.until_us == t + PL_BLE_COOLDOWN_MAX_US);
+    // An accept (or an op 28 window) resets everything.
+    pl_ble_cooldown_reset(&c);
+    assert(!pl_ble_cooldown_active(&c, t) && c.fails == 0);
+    pl_ble_cooldown_fail(&c, t);
+    pl_ble_cooldown_fail(&c, t);
+    assert(!pl_ble_cooldown_active(&c, t));  // free again after the reset
+
+    // Quiet reset: 10 min with no request clears the count; a running cooldown is not cut short.
+    pl_ble_cooldown_reset(&c);
+    t = 5000ull * S;
+    pl_ble_cooldown_fail(&c, t);
+    pl_ble_cooldown_fail(&c, t);
+    pl_ble_cooldown_tick(&c, t + 599 * S);
+    assert(c.fails == 2);
+    pl_ble_cooldown_tick(&c, t + 600 * S);
+    assert(c.fails == 0);
+    pl_ble_cooldown_fail(&c, t);
+    pl_ble_cooldown_fail(&c, t);
+    pl_ble_cooldown_fail(&c, t);  // cooldown until t+60
+    pl_ble_cooldown_tick(&c, t + 30 * S);
+    assert(c.fails == 3 && pl_ble_cooldown_active(&c, t + 30 * S));
+    // Two slow failures that were each followed by a request keep their count.
+    pl_ble_cooldown_reset(&c);
+    pl_ble_cooldown_fail(&c, t);
+    c.last_us = t + 590 * S; // a new request started at +590 s
+    pl_ble_cooldown_tick(&c, t + 700 * S);
+    assert(c.fails == 1);
+}
+
+static void test_confirm_generation_and_staleness(void) {
+    pl_ble_confirm_t c;
+    memset(&c, 0, sizeof(c));
+    assert(pl_ble_confirm_gen(&c) == 0);
+    assert(pl_ble_confirm_answer(&c, 1, true) == PL_BLE_ANSWER_STALE);   // nothing pending
+    assert(pl_ble_confirm_answer(&c, 0, true) == PL_BLE_ANSWER_STALE);
+    uint8_t g = pl_ble_confirm_begin(&c, T0);
+    assert(g == 1 && pl_ble_confirm_gen(&c) == 1 && c.deadline_us == T0 + PL_BLE_CONFIRM_US);
+    assert(pl_ble_confirm_answer(&c, 1, true) == PL_BLE_ANSWER_ACCEPT);
+    assert(pl_ble_confirm_answer(&c, 1, false) == PL_BLE_ANSWER_DECLINE);
+    assert(pl_ble_confirm_answer(&c, 2, true) == PL_BLE_ANSWER_STALE);   // a future gen
+    assert(pl_ble_confirm_answer(&c, 0, true) == PL_BLE_ANSWER_STALE);
+    pl_ble_confirm_end(&c);
+    assert(pl_ble_confirm_gen(&c) == 0);
+    assert(pl_ble_confirm_answer(&c, 1, true) == PL_BLE_ANSWER_STALE);   // the late press for the request that ended
+    // A late press for request N never accepts request N+1.
+    g = pl_ble_confirm_begin(&c, T0 + 100);
+    assert(g == 2);
+    assert(pl_ble_confirm_answer(&c, 1, true) == PL_BLE_ANSWER_STALE);
+    assert(pl_ble_confirm_answer(&c, 2, true) == PL_BLE_ANSWER_ACCEPT);
+    // Generations run 1..255 and wrap to 1, never 0.
+    c.gen = 254;
+    assert(pl_ble_confirm_begin(&c, T0) == 255);
+    assert(pl_ble_confirm_begin(&c, T0) == 1);
+    for (int i = 0; i < 1000; i++) assert(pl_ble_confirm_begin(&c, T0) != 0);
+    // The packed word the superloop leaves for BTstack.
+    uint32_t w = pl_ble_confirm_req_pack(7, true);
+    assert((w & PL_BLE_CONFIRM_REQ_VALID) && (w & 0x100) && (w & 0xFF) == 7);
+    w = pl_ble_confirm_req_pack(255, false);
+    assert((w & PL_BLE_CONFIRM_REQ_VALID) && !(w & 0x100) && (w & 0xFF) == 255);
+    assert(pl_ble_confirm_req_pack(0, false) != 0); // a "decline gen 0" is still a request, and stale
+}
+
+static void test_confirm_timeout(void) {
+    pl_ble_confirm_t c;
+    memset(&c, 0, sizeof(c));
+    assert(!pl_ble_confirm_expired(&c, T0 + 10 * PL_BLE_CONFIRM_US)); // nothing pending never expires
+    pl_ble_confirm_begin(&c, T0);
+    assert(PL_BLE_CONFIRM_US == 15 * S);
+    assert(!pl_ble_confirm_expired(&c, T0));
+    assert(!pl_ble_confirm_expired(&c, T0 + 14 * S + 999999));
+    assert(pl_ble_confirm_expired(&c, T0 + 15 * S));
+    pl_ble_confirm_end(&c);
+    assert(!pl_ble_confirm_expired(&c, T0 + 20 * S));
+    // The unauthorised-link watchdog must outlast the held confirm (SMP keeps 30 s).
+    assert(PL_BLE_PAIRING_LIMIT_US > PL_BLE_CONFIRM_US);
+}
+
+// The sequence the firmware runs: two free failures, the third earns 60 s, an accept resets.
+static void test_request_sequence(void) {
+    pl_ble_cooldown_t cd;
+    pl_ble_cooldown_reset(&cd);
+    pl_ble_confirm_t c;
+    memset(&c, 0, sizeof(c));
+    uint64_t t = 100 * S;
+    for (int i = 0; i < 3; i++) {
+        assert(pl_ble_pair_decide(true, true, false, 0, pl_ble_cooldown_active(&cd, t)) == PL_BLE_PAIR_PENDING);
+        pl_ble_confirm_begin(&c, t);
+        assert(pl_ble_confirm_expired(&c, t + PL_BLE_CONFIRM_US));
+        t += PL_BLE_CONFIRM_US;
+        pl_ble_confirm_end(&c);
+        pl_ble_cooldown_fail(&cd, t);
+    }
+    // No prompt during the cooldown, and hello says so.
+    assert(pl_ble_pair_decide(true, true, false, 0, pl_ble_cooldown_active(&cd, t + 1)) == PL_BLE_PAIR_DECLINE_COOLDOWN);
+    assert(!pl_ble_confirm_ok(true, 0, pl_ble_cooldown_active(&cd, t + 1)));
+    // The floor is 60 s from the third failure; the request is allowed again after it.
+    assert(pl_ble_cooldown_active(&cd, t + 60 * S - 1));
+    assert(pl_ble_pair_decide(true, true, false, 0, pl_ble_cooldown_active(&cd, t + 60 * S)) == PL_BLE_PAIR_PENDING);
+    // An accept resets the count.
+    pl_ble_cooldown_reset(&cd);
+    assert(cd.fails == 0 && !pl_ble_cooldown_active(&cd, t));
+}
+
+static void test_confirm_stats(void) {
+    pl_ble_confirm_stats_t s;
+    pl_ble_confirm_stats_init(&s);
+    assert(s.abandoned_min_ms == 0xFFFFFFFFu);
+    assert(pl_ble_elapsed_ms(T0, T0 + 14200000ull) == 14200);
+    assert(pl_ble_elapsed_ms(T0 + 5, T0) == 0);
+    s.started = 4;
+    pl_ble_confirm_stats_accept(&s, 3000);
+    pl_ble_confirm_stats_accept(&s, 14000);
+    pl_ble_confirm_stats_accept(&s, 9000);
+    assert(s.accepted == 3 && s.accepted_last_ms == 9000 && s.accepted_max_ms == 14000);
+    pl_ble_confirm_stats_end(&s, PL_BLE_END_ABANDONED, 9500);
+    pl_ble_confirm_stats_end(&s, PL_BLE_END_ABANDONED, 4200);
+    pl_ble_confirm_stats_end(&s, PL_BLE_END_ABANDONED, 12000);
+    assert(s.abandoned == 3 && s.abandoned_last_ms == 12000 && s.abandoned_min_ms == 4200);
+    pl_ble_confirm_stats_end(&s, PL_BLE_END_TIMEOUT, 15000);
+    pl_ble_confirm_stats_end(&s, PL_BLE_END_IGNORED, 2000);
+    pl_ble_confirm_stats_end(&s, PL_BLE_END_OFF, 100);
+    assert(s.timeouts == 1 && s.ignored == 1 && s.off == 1 && s.abandoned == 3);
 }
 
 int main(void) {
@@ -555,6 +726,12 @@ int main(void) {
     test_window_and_policy();
     test_link_watchdog();
     test_request_pairing();
+    test_pair_decision_table();
+    test_cooldown_timeline();
+    test_confirm_generation_and_staleness();
+    test_confirm_timeout();
+    test_request_sequence();
+    test_confirm_stats();
     printf("test_ble_control_logic: all passed\n");
     return 0;
 }
