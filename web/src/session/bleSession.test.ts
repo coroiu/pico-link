@@ -156,7 +156,7 @@ describe("Session over BleTransport", () => {
     });
   });
 
-  it("cuts a connect that never finishes at the 60 s deadline, not before, and shows the pairing note", async () => {
+  it("a subscribe that never settles is cut after two 5 s tries, with the pairing note and the bond kept", async () => {
     vi.useFakeTimers();
     try {
       const gatt = new FakeGatt({ hello: helloBytes({ maxFrag: 244 }), reply: () => ({}), hangStartNotifications: true });
@@ -166,10 +166,10 @@ describe("Session over BleTransport", () => {
       const sessions: SessionT[] = [];
       const mgr = new BleSessionManager({ onSession: (s) => sessions.push(s), storage, pollIntervalMs: 5 });
       const done = mgr.requestDevice();
-      await vi.advanceTimersByTimeAsync(59_000);
+      await vi.advanceTimersByTimeAsync(9_000);
       expect(mgr.progress.getSnapshot()).toBe("connecting");
       expect(mgr.issue.getSnapshot()).toBeNull();
-      await vi.advanceTimersByTimeAsync(1_500);
+      await vi.advanceTimersByTimeAsync(2_500);
       await done;
       expect(mgr.progress.getSnapshot()).toBeNull();
       expect(mgr.issue.getSnapshot()).toEqual({ kind: "security" });

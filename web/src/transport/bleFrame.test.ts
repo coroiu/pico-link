@@ -8,7 +8,7 @@ function dv(bytes: number[]): DataView {
 describe("decodeHello", () => {
   it("reads proto, capped max_frag, state bits, interval and latency", () => {
     const h = decodeHello(dv([1, 0xf4, 0x01, 0b111, 240, 0, 4, 0]));
-    expect(h).toEqual({ proto: 1, maxFrag: 244, bonded: true, windowOpen: true, slotsFull: true, slowed: false, confirmOk: false, confirmPending: false, headless: false, phoneInitiated: false, intervalMs: 300, latency: 4 });
+    expect(h).toEqual({ proto: 1, maxFrag: 244, bonded: true, windowOpen: true, slotsFull: true, slowed: false, confirmOk: false, confirmPending: false, headless: false, phoneInitiated: false, intervalMs: 300, latency: 4, gate: false, bondedUnapproved: false });
   });
   it("reads bit 7 as phone-initiated pairing firmware", () => {
     expect(decodeHello(dv([1, 20, 0, 0x80, 0, 0, 0, 0]))).toMatchObject({ phoneInitiated: true, confirmOk: false });

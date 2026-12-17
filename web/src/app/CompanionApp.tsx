@@ -43,6 +43,8 @@ import { Gate } from "./Gate";
 import type { ConnectProgress } from "./Gate";
 import { connectProgressNote } from "./Gate";
 import { UnpluggedDialog } from "./UnpluggedDialog";
+import { PairingDialog } from "./PairingDialog";
+import type { PairingController } from "../session/pairing";
 import { useBoardLed } from "./useBoardLed";
 import { useRadioActivity } from "./radioActivity";
 import { HomePage } from "../pages/home/HomePage";
@@ -143,6 +145,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
   const [bleProgress, setBleProgress] = React.useState<BleProgress | null>(null);
   const [bleConfirming, setBleConfirming] = React.useState<{ headless: boolean } | null>(null);
   const [blePaired, setBlePaired] = React.useState(0);
+  const [pairing, setPairing] = React.useState<PairingController | null>(null);
   const [usbChoosing, setUsbChoosing] = React.useState(false);
   const [usbReconnecting, setUsbReconnecting] = React.useState(false);
   // The restore flow state outlives sessions (a replug can resume it); the
@@ -218,6 +221,20 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
     else if (gate === "oldfw") setBleIssue({ kind: "needsAllow", reason: "oldFirmware" });
     else if (gate === "offScreen") setBleIssue({ kind: "phoneControlOff", headless: false });
     else if (gate === "off") setBleIssue({ kind: "phoneControlOff", headless: true });
+  }, [useFake, ui.noSession]);
+
+  // DEV: `?fake=1&nosession=1&pair=<stage>[&dongle=screen]` shows the pairing dialog in that stage (see `dev/fakePairing.ts`).
+  React.useEffect(() => {
+    if (!import.meta.env.DEV || !useFake || !ui.noSession) return;
+    const params = new URLSearchParams(window.location.search);
+    let cancelled = false;
+    void import("../dev/fakePairing").then(({ FakePairing, parsePairDemo }) => {
+      const demo = parsePairDemo(params.get("pair"));
+      if (demo && !cancelled) setPairing(new FakePairing(demo, params.get("dongle") !== "screen"));
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [useFake, ui.noSession]);
 
   React.useEffect(() => {
@@ -336,6 +353,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
       canAutoOpen: () => !managerRef.current?.session,
     });
     bleManagerRef.current = ble;
+    setPairing(ble);
     const unsubscribeIssue = ble.issue.subscribe(() => setBleIssue(ble.issue.getSnapshot()));
     const unsubscribeProgress = ble.progress.subscribe(() => setBleProgress(ble.progress.getSnapshot()));
     const unsubscribeConfirming = ble.confirming.subscribe(() => setBleConfirming(ble.confirming.getSnapshot()));
@@ -554,6 +572,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
               {content}
             </Shell>
             {connected && unplugged ? <UnpluggedDialog /> : null}
+            {pairing ? <PairingDialog controller={pairing} /> : null}
             {connected && usbReconnecting ? (
               <p className="pl-reconnecting" role="status" data-testid="reconnecting-note">
                 {connectProgressNote({ via: "usb", step: "reconnecting" })}
