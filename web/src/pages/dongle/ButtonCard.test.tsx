@@ -118,3 +118,38 @@ describe("Button card", () => {
     expect(t.currentLibrarySnapshotForTest().buttonMap).toEqual({ single: 1, double: 3, hold: 4 });
   });
 });
+
+describe("Allow a phone action and card", () => {
+  it("is offered only where BLE control exists", async () => {
+    await card(board());
+    expect(options("single")).not.toContain("Allow a phone");
+    cleanup();
+    const { library } = await connect(board({ ble: { phones: 0 } }));
+    render(<ButtonCard library={library} map={library.store.getSnapshot().snapshot!.buttonMap!} hasVoice={false} hasPhones={library.bleControl()} />);
+    expect(options("hold")).toContain("Allow a phone");
+    expect(screen.getByTestId("button-card")).toHaveTextContent("Allow a phone opens a 60 second window in which a phone can pair with the dongle.");
+  });
+
+  it("keeps showing a stored Allow a phone without BLE", async () => {
+    const t = board({ library: { libraryRev: 1, presetsReady: true, maxEffects: 8, maxDevices: 8, effects: [], devices: [], buttonMap: { single: 1, double: 8, hold: 4 } } });
+    await card(t);
+    expect(select("double")).toHaveDisplayValue("Allow a phone");
+  });
+
+  it("the Dongle page button opens the window", async () => {
+    await settings(board({ ble: { phones: 1 } }));
+    fireEvent.click(screen.getByTestId("phone-allow"));
+    await waitFor(() => expect(screen.getByTestId("phone-open")).toHaveTextContent("The dongle is open to a phone for 60 seconds."));
+  });
+
+  it("says so when 4 phones are paired", async () => {
+    await settings(board({ ble: { phones: 4 } }));
+    fireEvent.click(screen.getByTestId("phone-allow"));
+    await waitFor(() => expect(screen.getByTestId("phone-full")).toHaveTextContent("The dongle already has 4 phones paired."));
+  });
+
+  it("has no phone card without BLE", async () => {
+    await settings(board());
+    expect(screen.queryByTestId("phone-card")).toBeNull();
+  });
+});

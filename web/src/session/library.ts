@@ -39,6 +39,8 @@ import {
   HOST_OP_SET_CUSHION_POLICY,
   HOST_OP_SET_ABR_FLOOR,
   HOST_OP_SET_USB_CLASS,
+  HOST_OP_PHONE_ALLOW,
+  encodePhoneAllowRequest,
   HOST_OP_SET_USB_HIDE,
   HOST_OP_ASSIGN,
   HOST_OP_DELETE_EFFECT,
@@ -274,6 +276,17 @@ export class LibraryController {
     const outcome = await this.runOp(HOST_OP_SET_USB_HIDE, (seq) => encodeSetUsbHideRequest(seq, on));
     if (outcome.kind === "done") await this.session.refreshInfo();
     return outcome;
+  }
+
+  /** `true` when GET_INFO says BLE control is built in and the firmware takes PHONE_ALLOW. */
+  bleControl(): boolean {
+    const ble = this.session.statusStore.getSnapshot().info?.ble;
+    return !!ble && ble.bleProto > 0 && ble.phoneMax > 0 && this.opAvailable(HOST_OP_PHONE_ALLOW);
+  }
+
+  /** Opens the phone pairing window (60 s). A full phone store comes back as `rejected` with `OpError.StoreFull`. */
+  async allowPhone(): Promise<OpOutcome> {
+    return this.runOp(HOST_OP_PHONE_ALLOW, (seq) => encodePhoneAllowRequest(seq));
   }
 
   /** `true` when the board advertises a configurable hardware button. */

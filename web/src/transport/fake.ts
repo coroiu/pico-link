@@ -4,7 +4,7 @@ import { encodeDeviceInfoForTest, INFO_FEATURE_ESP_UPDATER, INFO_FEATURE_HEADLES
 import type { DeviceInfoInput, EspInfo, UsbClassInfo, UsbHideInfo } from "../proto/info";
 import { decodePresetBlob, emptyLibrarySnapshot, encodeLibrarySnapshotForTest, encodePresetBlob } from "../proto/library";
 import type { LibraryDevice, LibraryEffect, LibrarySnapshot, Preset } from "../proto/library";
-import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, HOST_OP_SET_BRIGHTNESS, HOST_OP_SET_BUTTON_MAP, HOST_OP_SET_DEVICE_CODEC, HOST_OP_SET_CUSHION_POLICY, HOST_OP_SET_ABR_FLOOR, HOST_OP_SET_USB_CLASS, HOST_OP_SET_USB_HIDE, CUSHION_OPTIONS, ABR_FLOOR_OPTIONS, HOST_OP_SET_VOICE_MODE, OpError } from "../proto/ops";
+import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, HOST_OP_SET_BRIGHTNESS, HOST_OP_SET_BUTTON_MAP, HOST_OP_SET_DEVICE_CODEC, HOST_OP_SET_CUSHION_POLICY, HOST_OP_SET_ABR_FLOOR, HOST_OP_SET_USB_CLASS, HOST_OP_SET_USB_HIDE, HOST_OP_PHONE_ALLOW, CUSHION_OPTIONS, ABR_FLOOR_OPTIONS, HOST_OP_SET_VOICE_MODE, OpError } from "../proto/ops";
 import type { OpStatus } from "../proto/ops";
 import { encodeRadioSnapshotForTest } from "../proto/radio";
 import type { ConnectFailureReason, ConnectOutcomeResult, RadioScanEntry, RadioSnapshot } from "../proto/radio";
@@ -61,6 +61,8 @@ export interface FakeTransportOptions {
    * and, like the firmware, presents the card again at once when it is turned Off while hidden.
    */
   usbHide?: UsbHideInfo;
+  /** Report BLE control in GET_INFO v8 and take `PHONE_ALLOW` (needs `enableLibrary`). `phones` is how many are bonded; 4 is full. */
+  ble?: { phones: number };
   /** The GET_INFO v6 `usb_modes_supported` byte; omitted = a 61-byte reply (legacy: UAC1 + UAC2). */
   usbModesSupported?: number;
   /** Called for each accepted `SET_USB_CLASS`; tests drive `setUsbClassState` themselves. Replaces the in-place play. */
@@ -304,6 +306,11 @@ export class FakeTransport implements Transport {
       base.usbHide = this.usbHide;
       base.v2 = { ...base.v2, opMask: (base.v2.opMask | (1 << HOST_OP_SET_USB_HIDE)) >>> 0 };
     }
+    if (this.options.ble && base.v2) {
+      base.infoVer = Math.max(base.infoVer, 8);
+      base.ble = { transport: 0, bleProto: 1, phoneMax: 4 };
+      base.v2 = { ...base.v2, opMask: (base.v2.opMask | (1 << HOST_OP_PHONE_ALLOW)) >>> 0 };
+    }
     if (this.options.headless) base.features = (base.features ?? 0) | INFO_FEATURE_HEADLESS;
     if (!this.options.hwButton || !base.v2) return base;
     return { ...base, features: (base.features ?? 0) | INFO_FEATURE_HW_BUTTON, v2: { ...base.v2, opMask: base.v2.opMask | (1 << HOST_OP_SET_BUTTON_MAP) } };
@@ -463,6 +470,18 @@ export class FakeTransport implements Transport {
         }
         this.library = { ...this.library, ...(op === HOST_OP_SET_CUSHION_POLICY ? { cushionPolicy: req[4] } : { abrFloor: req[4] }) };
         bumpRev();
+        done();
+        return;
+      }
+      case HOST_OP_PHONE_ALLOW: {
+        if (!this.options.ble) {
+          rejected(OpError.UnknownOp);
+          return;
+        }
+        if (this.options.ble.phones >= 4) {
+          rejected(OpError.StoreFull);
+          return;
+        }
         done();
         return;
       }

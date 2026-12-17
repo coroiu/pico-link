@@ -10,6 +10,7 @@ import { PageHead } from "../../components/ui/PageHead";
 import type { LedPattern } from "../../components/boardLed";
 import type { BoardKind } from "../../proto/info";
 import { ButtonCard } from "./ButtonCard";
+import { PhoneCard } from "./PhoneCard";
 import { RestoreCard } from "./RestoreCard";
 import { BODY as WIZARD_BODY } from "../../app/wizard/wizardCopy";
 import { COPY } from "./backupCopy";
@@ -137,11 +138,12 @@ export function SettingsTab(props: SettingsTabProps) {
         <>
           <h2 className="field field-section mt-7 mb-3">{D.buttonSection}</h2>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <ButtonCard library={library} map={snap.buttonMap} hasVoice={library.voiceBoard()} />
+            <ButtonCard library={library} map={snap.buttonMap} hasVoice={library.voiceBoard()} hasPhones={library.bleControl()} />
             <LightCard hasVoice={library.voiceBoard()} />
           </div>
         </>
       ) : null}
+      {library.bleControl() ? <PhoneCard library={library} /> : null}
       <AudioSection library={library} cushion={snap?.cushionPolicy} floor={snap?.abrFloor} usbMode={props.usbMode} info={props.info} />
       <h2 className="field field-section mt-7 mb-3">{COPY.sectionTitle}</h2>
       {controller.available() ? (

@@ -4,8 +4,9 @@ import type { LibraryController } from "../../session/library";
 import { COPY } from "./backupCopy";
 
 /** Indexed by action id (`core::app::hw_button::ButtonAction`). */
-const ACTIONS = ["Nothing", "Play / pause", "Next track", "Voice mode on / off", "Pair new headphones", "Connect / disconnect", "Next paired headphones", "Change LDAC quality"];
+const ACTIONS = ["Nothing", "Play / pause", "Next track", "Voice mode on / off", "Pair new headphones", "Connect / disconnect", "Next paired headphones", "Change LDAC quality", "Allow a phone"];
 const VOICE_ACTION = 3;
+const ALLOW_PHONE_ACTION = 8;
 
 const ROWS = [
   { key: "single", label: COPY.buttonPress },
@@ -19,10 +20,12 @@ interface ButtonCardProps {
   map: ButtonMap;
   /** Voice mode needs a headset mic; without one it is not offered. */
   hasVoice: boolean;
+  /** "Allow a phone" needs BLE control; without it the action is not offered. */
+  hasPhones?: boolean;
 }
 
 /** The hardware button's actions (bead pico-link-g40i.4). A pick applies and saves at once. */
-export function ButtonCard({ library, map, hasVoice }: ButtonCardProps) {
+export function ButtonCard({ library, map, hasVoice, hasPhones = false }: ButtonCardProps) {
   const [pending, setPending] = React.useState<ButtonMap | null>(null);
   const [failed, setFailed] = React.useState(false);
   const shown = pending ?? map;
@@ -59,7 +62,7 @@ export function ButtonCard({ library, map, hasVoice }: ButtonCardProps) {
                         Voice mode (not on this board)
                       </option>
                     ) : null
-                  ) : (
+                  ) : id === ALLOW_PHONE_ACTION && !hasPhones && value !== id ? null : (
                     <option key={id} value={id}>
                       {name}
                     </option>
@@ -71,6 +74,7 @@ export function ButtonCard({ library, map, hasVoice }: ButtonCardProps) {
           );
         })}
       </div>
+      {hasPhones ? <p className="field-hint mt-3">{COPY.buttonAllowPhoneHelp}</p> : null}
       <p className="field-hint mt-3">{COPY.buttonBootNote}</p>
       {failed ? (
         <p className="field-error mt-2" role="alert">

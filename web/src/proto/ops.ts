@@ -39,6 +39,8 @@ export const HOST_OP_SET_CUSHION_POLICY = 25;
 export const HOST_OP_SET_ABR_FLOOR = 26;
 /** USB audio class switch: starts a trial of the class and reboots the dongle (`USB_CLASS_OPTIONS` ids). 28 and up belong to BLE. */
 export const HOST_OP_SET_USB_CLASS = 27;
+/** Opens the 60 s window in which a phone can pair (BLE control builds only). `STORE_FULL` at 4 phones. */
+export const HOST_OP_PHONE_ALLOW = 28;
 /** "Hide USB audio": remove the sound card from the computer while no headphones are connected. Allowed over BLE; never restarts the dongle. */
 export const HOST_OP_SET_USB_HIDE = 30;
 export const USB_CLASS_OPTIONS = [
@@ -178,6 +180,12 @@ export function encodeSetDeviceCodecRequest(seq: number, addr: string, codecId: 
   writeReqHeader(out, HOST_OP_SET_DEVICE_CODEC, seq, 0);
   out.set(parseAddr(addr), REQ_HEADER_LEN);
   out[REQ_HEADER_LEN + 6] = codecId;
+  return out;
+}
+
+export function encodePhoneAllowRequest(seq: number): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN);
+  writeReqHeader(out, HOST_OP_PHONE_ALLOW, seq, 0);
   return out;
 }
 
