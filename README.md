@@ -45,13 +45,13 @@ see and manage these things in the web companion instead.
     console changes the dongle volume, but the dongle's own volume doesn't
     change theirs.
   - **96 kHz audio** is a separate setting for Standard and Compatible. It is
-    off by default. When it is on, the dongle only offers 96 kHz to the
-    computer. LDAC headphones that play 96 kHz get 96 kHz. Other headphones get
-    48 kHz.
-  - It needs a strong Bluetooth link. On a weak link it skips more than with it
-    off.
-  - The dongle restarts to apply a mode or turn 96 kHz audio on or off. It goes
-    back to the old setting if the new one doesn't work.
+    off by default. When it is on, the dongle offers 96 kHz as well as 48 kHz,
+    and the computer picks which one to use. LDAC headphones that play 96 kHz
+    get 96 kHz. Other headphones get 48 kHz.
+  - 96 kHz audio needs a strong Bluetooth link. On a weak link it skips more
+    than with it off.
+  - Changing the mode, or turning 96 kHz audio on or off, restarts the dongle.
+    It goes back to the old setting if the new one doesn't work.
 - **Hide USB audio** (off by default). Removes the dongle's sound card from the
   computer 30 seconds after the last headphones disconnect, and brings it back
   when headphones connect. Works in Standard and Compatible. Only tried on

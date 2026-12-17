@@ -18,8 +18,8 @@ embeds this file in the release manifest.
 - Let the next phone in approves the next phone for 60 seconds, without a button press.
 - After two failed pairing requests, the dongle stops taking new phones for a minute. The wait grows with each further failure, up to 10 minutes.
 - Phone control doesn't work on the custom board yet.
-- A "96 kHz audio" setting, under Standard and Compatible. It is off by default.
-- With 96 kHz audio on, the computer picks 48 or 96 kHz. The dongle only offers 96 kHz.
+- A new 96 kHz audio setting works with Standard and Compatible. It is off by default.
+- With 96 kHz audio on, the dongle offers 96 kHz as well as 48 kHz. The computer picks which one to use.
 - LDAC headphones that play 96 kHz get 96 kHz. Other headphones get 48 kHz.
 - Turning 96 kHz audio on or off restarts the dongle.
 - 96 kHz audio turns off again after two failed tries, or two crashes soon after starting.
