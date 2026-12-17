@@ -15,10 +15,49 @@ use super::App;
 /// The one-shot trial result: the last trial went back to the committed class.
 pub const USB_RESULT_REVERTED: u8 = 2;
 
+/// GET_INFO `usb_hires` byte bits (bead `pico-link-f1rf.16.8`).
+const HIRES_SUPPORTED: u8 = 1 << 0;
+const HIRES_ON: u8 = 1 << 1;
+const HIRES_OFFERED: u8 = 1 << 2;
+const HIRES_PENDING: u8 = 1 << 3;
+const HIRES_LAST_REVERT: u8 = 1 << 4;
+
+/// The 96 kHz USB toggle as C last reported it (bead `pico-link-f1rf.16.8`,
+/// design `2026-12-17-hires-as-setting.md`): all `false` until C reports, and
+/// `supported` stays `false` on an image built without `PL_HIRES_USB`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct UsbHires {
+    /// This image has the toggle (`PL_HIRES_USB`).
+    pub supported: bool,
+    /// The committed toggle.
+    pub on: bool,
+    /// This boot's descriptors offer 96 kHz to the host.
+    pub offered: bool,
+    /// A toggle change rides the pending trial.
+    pub pending: bool,
+    /// The last revert's candidate differed from committed in the 96 kHz axis (the
+    /// notice names 96 kHz); one-shot like `last_result`.
+    pub last_revert: bool,
+}
+
+impl UsbHires {
+    /// Decodes the wire byte.
+    #[must_use]
+    pub const fn from_wire(byte: u8) -> Self {
+        Self {
+            supported: byte & HIRES_SUPPORTED != 0,
+            on: byte & HIRES_ON != 0,
+            offered: byte & HIRES_OFFERED != 0,
+            pending: byte & HIRES_PENDING != 0,
+            last_revert: byte & HIRES_LAST_REVERT != 0,
+        }
+    }
+}
+
 /// What C last reported. Every field is `0` (unknown / none) until it reports;
-/// classes are `1` (UAC1, "Compatible"), `2` (UAC2, "Standard") or `3` ("Hi-res":
-/// UAC2 at 96 kHz, bead `pico-link-f1rf.4`, UI `f1rf.6`; only ever reported by a
-/// firmware built with it).
+/// classes are `1` (UAC1, "Compatible") or `2` (UAC2, "Standard"). 96 kHz is a
+/// separate toggle ([`UsbHires`]), not a class: the v0.19/v0.20 "Hi-res" class 3
+/// is gone (bead `pico-link-f1rf.16.8`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct UsbClassStatus {
     /// The class this boot enumerated as.
@@ -36,16 +75,19 @@ pub struct UsbClassStatus {
     /// = reverted; `0` = unknown, e.g. the notice survived a power cycle).
     /// RAM-only in C, so it names the failed mode only in the boot that reverted.
     pub last_trial: u8,
+    /// The 96 kHz toggle state (GET_INFO `usb_hires`).
+    pub hires: UsbHires,
 }
 
 impl UsbClassStatus {
     /// Normalises the wire fields: `committed` and `trial` outside `1..=3` read
-    /// as none. A non-zero `active` is kept even when it is a class this image
-    /// does not know (a future one), so it can be named neutrally.
+    /// as none (3 is only ever a stale value from older firmware; the modes mask
+    /// no longer offers it). A non-zero `active` is kept even when it is a class
+    /// this image does not know (a future one), so it can be named neutrally.
     #[must_use]
-    pub fn from_wire(active: u8, committed: u8, trial: u8, last_result: u8, modes_supported: u8, last_trial: u8) -> Self {
+    pub fn from_wire(active: u8, committed: u8, trial: u8, last_result: u8, modes_supported: u8, last_trial: u8, hires: u8) -> Self {
         let class = |v: u8| if matches!(v, 1..=3) { v } else { 0 };
-        Self { active, committed: class(committed), trial: class(trial), last_result, modes_supported, last_trial: class(last_trial) }
+        Self { active, committed: class(committed), trial: class(trial), last_result, modes_supported, last_trial: class(last_trial), hires: UsbHires::from_wire(hires) }
     }
 
     /// The row and screens are only offered once C has reported a class.
@@ -116,7 +158,7 @@ impl App {
             self.usb_notice_shown.set(false);
         } else if !self.usb_notice_shown.get() && status.known() && matches!(status.active, 1..=3) {
             self.usb_notice_shown.set(true);
-            let notice = UsbNotice::reverted(status.active, status.last_trial, status.supports(3));
+            let notice = UsbNotice::reverted(status.active, status.last_trial, status.hires.last_revert);
             let commands = Rc::clone(&self.commands);
             let shown: Rc<Cell<bool>> = Rc::clone(&self.usb_notice_shown);
             self.navigator.push(build_usb_notice_screen(notice, commands, shown));

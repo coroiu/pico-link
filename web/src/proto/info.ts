@@ -59,6 +59,9 @@ export const INFO_WIRE_LEN_V10 = 101;
 // info_ver 11 (bead pico-link-l838.22.4) appends one byte:
 //   101 phone_control (u8; bit 0 = "Phone control" is On, bit 1 = a phone request is waiting for a person at the dongle; 0 without BLE)
 export const INFO_WIRE_LEN_V11 = 102;
+// info_ver 12 (bead pico-link-f1rf.16.8) appends one byte:
+//   102 usb_hires (u8; the 96 kHz USB toggle: bit 0 supported, 1 on (committed), 2 offered this boot, 3 change pending, 4 the last revert was the 96 kHz change; 0 on an image without it)
+export const INFO_WIRE_LEN_V12 = 103;
 /** `usb_modes_supported` of a v6 reply without the byte: UAC1 and UAC2, the only classes that firmware had. */
 export const USB_MODES_LEGACY = (1 << 1) | (1 << 2);
 export const INFO_FEATURE_VOICE = 1 << 0;
@@ -138,6 +141,18 @@ export interface PhoneControlInfo {
   confirmPending: boolean;
 }
 
+/**
+ * The 96 kHz USB toggle (info_ver 12). TODO(f1rf.16.5 / H4): the web card does not use it yet; this is
+ * only the decode, so a v12 reply parses and the state is available to H4.
+ */
+export interface UsbHiresInfo {
+  supported: boolean;
+  on: boolean;
+  offered: boolean;
+  pending: boolean;
+  lastRevert: boolean;
+}
+
 export interface DeviceInfo {
   infoVer: number;
   importProto: number;
@@ -161,6 +176,8 @@ export interface DeviceInfo {
   usbHide?: UsbHideInfo;
   /** `undefined` before info_ver 11 or on a reply shorter than `INFO_WIRE_LEN_V11`. */
   phoneControl?: PhoneControlInfo;
+  /** `undefined` before info_ver 12 or on a reply shorter than `INFO_WIRE_LEN_V12`. */
+  usbHires?: UsbHiresInfo;
 }
 
 /** True when the device accepts USB class `id`. Older replies without the byte accept UAC1 and UAC2 only. */
@@ -223,6 +240,7 @@ export function decodeDeviceInfo(bytes: ArrayBuffer | Uint8Array): DeviceInfo | 
       : {}),
     ...(view.getUint8(0) >= 6 && u8.byteLength >= INFO_WIRE_LEN_V6 ? { usbModesSupported: view.getUint8(61) } : {}),
     ...(view.getUint8(0) >= 8 && u8.byteLength >= INFO_WIRE_LEN_V8 ? decodeV8Tail(u8, view) : {}),
+    ...(view.getUint8(0) >= 12 && u8.byteLength >= INFO_WIRE_LEN_V12 ? { usbHires: decodeUsbHires(view.getUint8(102)) } : {}),
     ...(view.getUint8(0) >= 11 && u8.byteLength >= INFO_WIRE_LEN_V11 ? { phoneControl: { enabled: (view.getUint8(101) & 1) !== 0, confirmPending: (view.getUint8(101) & 2) !== 0 } } : {}),
     ...(view.getUint8(0) >= 9 && u8.byteLength >= INFO_WIRE_LEN_V9 ? { usbHide: { enabled: (view.getUint8(99) & 1) !== 0, hidden: (view.getUint8(99) & 2) !== 0 } } : {}),
   };
@@ -233,7 +251,7 @@ export type DeviceInfoInput = Omit<DeviceInfo, "v2"> & { v2?: DeviceInfoV2Fields
 
 /** Test helper: the inverse of `decodeDeviceInfo`, for `FakeTransport`. Omitting `v2` produces a v1-length (41-byte) reply. */
 export function encodeDeviceInfoForTest(input: DeviceInfoInput): Uint8Array {
-  const wireLen = input.v2 && input.phoneControl ? INFO_WIRE_LEN_V11 : input.v2 && input.usbClass?.lastTrial !== undefined ? INFO_WIRE_LEN_V10 : input.v2 && input.usbHide ? INFO_WIRE_LEN_V9 : input.v2 && (input.esp || input.ble) ? INFO_WIRE_LEN_V8 : !input.v2 ? INFO_WIRE_LEN : input.usbClass ? (input.usbModesSupported !== undefined ? INFO_WIRE_LEN_V6 : INFO_WIRE_LEN_V6_BASE) : input.features === undefined ? INFO_WIRE_LEN_V2 : INFO_WIRE_LEN_V4;
+  const wireLen = input.v2 && input.usbHires ? INFO_WIRE_LEN_V12 : input.v2 && input.phoneControl ? INFO_WIRE_LEN_V11 : input.v2 && input.usbClass?.lastTrial !== undefined ? INFO_WIRE_LEN_V10 : input.v2 && input.usbHide ? INFO_WIRE_LEN_V9 : input.v2 && (input.esp || input.ble) ? INFO_WIRE_LEN_V8 : !input.v2 ? INFO_WIRE_LEN : input.usbClass ? (input.usbModesSupported !== undefined ? INFO_WIRE_LEN_V6 : INFO_WIRE_LEN_V6_BASE) : input.features === undefined ? INFO_WIRE_LEN_V2 : INFO_WIRE_LEN_V4;
   const u8 = new Uint8Array(wireLen);
   const view = new DataView(u8.buffer);
   view.setUint8(0, input.infoVer);
@@ -261,6 +279,7 @@ export function encodeDeviceInfoForTest(input: DeviceInfoInput): Uint8Array {
       else if (wireLen >= INFO_WIRE_LEN_V8) view.setUint8(61, USB_MODES_LEGACY); // a longer reply always carries the byte; absent means both modes
     }
     if (wireLen >= INFO_WIRE_LEN_V10) view.setUint8(100, input.usbClass?.lastTrial ?? 0);
+    if (wireLen >= INFO_WIRE_LEN_V12) view.setUint8(102, encodeUsbHires(input.usbHires));
     if (wireLen >= INFO_WIRE_LEN_V11) view.setUint8(101, (input.phoneControl?.enabled ? 1 : 0) | (input.phoneControl?.confirmPending ? 2 : 0));
     if (wireLen >= INFO_WIRE_LEN_V9) view.setUint8(99, (input.usbHide?.enabled ? 1 : 0) | (input.usbHide?.hidden ? 2 : 0));
     if (wireLen >= INFO_WIRE_LEN_V8) {
@@ -279,4 +298,12 @@ export function encodeDeviceInfoForTest(input: DeviceInfoInput): Uint8Array {
   }
 
   return u8;
+}
+
+function decodeUsbHires(b: number): UsbHiresInfo {
+  return { supported: (b & 1) !== 0, on: (b & 2) !== 0, offered: (b & 4) !== 0, pending: (b & 8) !== 0, lastRevert: (b & 16) !== 0 };
+}
+
+function encodeUsbHires(h: UsbHiresInfo | undefined): number {
+  return h ? (h.supported ? 1 : 0) | (h.on ? 2 : 0) | (h.offered ? 4 : 0) | (h.pending ? 8 : 0) | (h.lastRevert ? 16 : 0) : 0;
 }

@@ -125,7 +125,7 @@ pub use model::{
 };
 pub(crate) use model::{decay_peak, scan_list_view, signal_bar_level, truncate_device_name, MAX_SCAN_LIST_ITEMS};
 pub(crate) use radio_actions::{cancel_connect, cancel_scan, connect, disconnect, forget, set_quality, start_scan};
-pub use usb_class::UsbClassStatus;
+pub use usb_class::{UsbClassStatus, UsbHires};
 pub use phones::{PhoneEntry, PhonesState, FORGET_ALL, MAX_PHONES, PHONE_FLAG_CONNECTED};
 pub use screen_id::{PickerKind, ScreenId, SettingsPickerKind};
 pub(crate) use screens::devices::{build_devices_screen, paired_device_label};
@@ -208,6 +208,9 @@ pub struct App {
     phone_allowed_until_us: Option<u64>,
     /// Class to request once the running restore has fully landed.
     usb_class_after_restore: Option<u8>,
+    /// The 96 kHz toggle to request with it (bead `pico-link-f1rf.16.8`): sent right
+    /// after the class so C composes both into one trial.
+    usb_hires_after_restore: Option<bool>,
     /// Auto-reconnect retry policy (bead `pico-link-sqht`), see `reconnect.rs`.
     auto_reconnect: reconnect::AutoReconnect,
     /// The next instant, if any, at which some widget on the current
@@ -533,6 +536,7 @@ impl App {
             phone_ask_answer: Rc::new(core::cell::Cell::new(None)),
             phone_allowed_until_us: None,
             usb_class_after_restore: None,
+            usb_hires_after_restore: None,
             saver: saver_state::SaverState::new(),
             auto_reconnect: reconnect::AutoReconnect::default(),
             next_redraw_at: None,
@@ -1117,6 +1121,7 @@ impl App {
             phone_control: self.model.borrow().phone_control,
             button_map: self.button_map(),
             usb_class: self.usb_class_committed,
+            usb_hires: model.usb_class.hires.on,
             presets: &presets,
             paired: &model.paired,
         }))

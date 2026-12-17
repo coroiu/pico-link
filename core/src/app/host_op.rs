@@ -25,7 +25,7 @@
 //! | 24 | `SET_BUTTON_MAP` | `single, double, hold` (`u8` action ids) |
 //! | 25 | `SET_CUSHION_POLICY` | `policy` (`u8`: `1` Low latency, `2` Stable) |
 //! | 26 | `SET_ABR_FLOOR` | `floor` (`u8`: `1` 330, `2` 246, `3` 198 kbps) |
-//! | 27 | `SET_USB_CLASS` | `class` (`u8`: `1` UAC1, `2` UAC2, `3` Hi-res when the GET_INFO `modes` byte has bit 3; any other value is a no-op) |
+//! | 27 | `SET_USB_CLASS` | `class` (`u8`: `1` UAC1, `2` UAC2; any other value, the v0.19/v0.20 `3` included, is a no-op) |
 //!
 //! | 28 | `PHONE_ALLOW` | (none). Opens the 60 s window; `STORE_FULL` at 4 phones, `UNKNOWN_OP` without BLE control |
 //! | 29 | `PHONE_FORGET` | `slot` (`u8`, `0xFF` = every phone); `NOT_FOUND` for an empty slot |
@@ -34,7 +34,9 @@
 //!
 //! | 31 | `SET_PHONE_CONTROL` | `on` (`u8`: `0` or `1`). Turns phone control Off (no advertising, no phone link; bonds kept) or On (bead `pico-link-l838.22.4`). `UNKNOWN_OP` without BLE control. Allowed over BLE, where only Off can matter: a phone is connected only while it is On |
 //!
-//! Op 28 is `NOT_READY` while phone control is Off. Ops 32 and up are reserved (ops 28 and 29 are bead `pico-link-l838.4`).
+//! | 32 | `SET_USB_HIRES` | `on` (`u8`: `0` or `1`). Starts a trial of the 96 kHz USB toggle composed with any pending class trial, then reboots (bead `pico-link-f1rf.16.8`). `UNKNOWN_OP` on an image without it (GET_INFO `usb_hires` bit 0). Allowed over BLE under op 27's 60 s uptime rule, never blocked by streaming. Not in the `op_mask` (a `u32`); gate on `usb_hires` |
+//!
+//! Op 28 is `NOT_READY` while phone control is Off. Ops 33 and up are reserved (ops 28 and 29 are bead `pico-link-l838.4`).
 //!
 //! `SET_VOICE_MODE` (`pico-link-1q4u.14`): `NOT_CONNECTED` when no headset
 //! offers voice, `DEVICE_BUSY` against a switch already in progress. It sets
@@ -220,12 +222,15 @@ pub(crate) enum HostOpCode {
     /// Allowed over BLE; a phone can only ever turn it Off in practice, because
     /// no phone is connected while it is Off.
     SetPhoneControl = 31,
+    /// 96 kHz USB toggle (bead `pico-link-f1rf.16.8`): body `on` (`u8`, `0` or `1`).
+    /// A trial that reboots, like op 27; allowed over BLE under op 27's uptime rule.
+    SetUsbHires = 32,
 }
 
 impl App {
     /// Records the committed USB class C reported (`0` for anything unknown).
     pub fn set_usb_class_committed(&mut self, committed: u8) {
-        self.usb_class_committed = if matches!(committed, 1..=3) { committed } else { 0 };
+        self.usb_class_committed = if matches!(committed, 1..=2) { committed } else { 0 };
     }
 
     /// The committed USB class C last reported, `0` = unknown.
@@ -269,6 +274,7 @@ impl HostOpCode {
             29 => Some(Self::PhoneForget),
             30 => Some(Self::SetUsbHide),
             31 => Some(Self::SetPhoneControl),
+            32 => Some(Self::SetUsbHires),
             _ => None,
         }
     }
@@ -557,7 +563,7 @@ impl App {
 
         // Design sec 5.3: while a restore apply waits for its echoes, other
         // store-mutating ops are refused.
-        if self.restore_applying() && matches!(op, HostOpCode::SaveEffect | HostOpCode::DeleteEffect | HostOpCode::Assign | HostOpCode::Forget | HostOpCode::SetDeviceQuality | HostOpCode::SetDeviceCodec | HostOpCode::SetBrightness | HostOpCode::SetButtonMap | HostOpCode::SetCushionPolicy | HostOpCode::SetAbrFloor | HostOpCode::SetUsbClass | HostOpCode::SetUsbHide | HostOpCode::SetPhoneControl) {
+        if self.restore_applying() && matches!(op, HostOpCode::SaveEffect | HostOpCode::DeleteEffect | HostOpCode::Assign | HostOpCode::Forget | HostOpCode::SetDeviceQuality | HostOpCode::SetDeviceCodec | HostOpCode::SetBrightness | HostOpCode::SetButtonMap | HostOpCode::SetCushionPolicy | HostOpCode::SetAbrFloor | HostOpCode::SetUsbClass | HostOpCode::SetUsbHide | HostOpCode::SetPhoneControl | HostOpCode::SetUsbHires) {
             return HostOpStatus::rejected(seq, op_byte, OpError::DeviceBusy);
         }
 
@@ -593,6 +599,7 @@ impl App {
             HostOpCode::PhoneForget => self.host_op_phone_forget(seq, op_byte, body),
             HostOpCode::SetUsbHide => self.host_op_set_usb_hide(seq, op_byte, body),
             HostOpCode::SetPhoneControl => self.host_op_set_phone_control(seq, op_byte, body),
+            HostOpCode::SetUsbHires => self.host_op_set_usb_hires(seq, op_byte, body),
         }
     }
 
@@ -782,20 +789,35 @@ impl App {
     }
 
     /// An empty body is rejected, never defaulted. A class value this build does
-    /// not know (3 = Hi-res on newer firmware, 0, anything else) means "no
-    /// change": done, nothing queued, so a newer web cannot move an older device.
+    /// not know (3 = the v0.19/v0.20 Hi-res, 0, anything else) means "no
+    /// change": done, nothing queued, so a newer or older web cannot move a device.
     /// Core cannot know whether a trial is pending, so a valid class always
     /// reaches C, which decides "nothing to do" itself. The device reboots
     /// shortly after this status is readable.
     fn host_op_set_usb_class(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
         let class = match body.first() {
             Some(&c @ (1 | 2)) => c,
-            // 3 = Hi-res: only when the firmware's modes mask says it has it.
-            Some(&3) if self.model.borrow().usb_class.supports(3) => 3,
             Some(_) => return HostOpStatus::done(seq, op),
             None => return HostOpStatus::rejected(seq, op, OpError::InvalidRequest),
         };
         self.commands.borrow_mut().push_back(Command::SetUsbClass { class });
+        HostOpStatus::done(seq, op)
+    }
+
+    /// Op 32 (bead `pico-link-f1rf.16.8`). `UNKNOWN_OP` until C has reported a toggle
+    /// (an image without `PL_HIRES_USB` never does). An empty or out-of-range body is
+    /// `INVALID_REQUEST`, never defaulted. A value equal to the committed toggle with
+    /// nothing pending still reaches C, which declines the no-op itself, exactly as
+    /// op 27 does. The device reboots shortly after this status is readable.
+    fn host_op_set_usb_hires(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
+        if !self.model.borrow().usb_class.hires.supported {
+            return HostOpStatus::rejected(seq, op, OpError::UnknownOp);
+        }
+        let on = match body.first() {
+            Some(&v @ (0 | 1)) => v == 1,
+            Some(_) | None => return HostOpStatus::rejected(seq, op, OpError::InvalidRequest),
+        };
+        self.commands.borrow_mut().push_back(Command::SetUsbHires { on });
         HostOpStatus::done(seq, op)
     }
 

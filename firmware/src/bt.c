@@ -2831,6 +2831,15 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             pl_log("BT: PL_CMD_SET_USB_CLASS class=%u %s\r\n", (unsigned)cls, started ? "trial started" : "nothing to do");
             break;
         }
+        case PL_COMMAND_TAG_SET_USB_HIRES: {
+            // Bead pico-link-f1rf.16.8: HOST_OP 32 or a restored backup's key 12. Starts
+            // a trial of the (class, 96 kHz) pair composed onto any pending candidate and
+            // reboots once both records are on flash; C declines a no-op.
+            bool on = command.payload.usb_hires.on != 0;
+            bool started = pl_usb_class_request_hires(on);
+            pl_log("BT: PL_CMD_SET_USB_HIRES on=%u %s\r\n", (unsigned)on, started ? "trial started" : "nothing to do");
+            break;
+        }
         case PL_COMMAND_TAG_PHONE_ALLOW:
             // Bead pico-link-l838.4: HOST_OP 28 (pre-approval window).
             // BTstack's context owns the window; this leaves a request.

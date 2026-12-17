@@ -41,9 +41,9 @@ bool pl_boot_health_begin(void) {
     }
     const bool panic = pl_panic_record_pending();
     const pl_uc_crash_t c = pl_uc_crash_eval(&prev, panic);
-    if (prev.class_run == PL_UC_CLASS_HIRES && panic) {
-        pl_log("boot_health: Hi-res boot crashed after %us (record %s), early streak %u%s\r\n", (unsigned)prev.uptime_s,
-               prev.valid ? "valid" : "invalid", (unsigned)c.early_crashes, c.revert ? " -> REVERT to UAC2" : "");
+    if (pl_uc_run_hires_offered(prev.class_run) && panic) {
+        pl_log("boot_health: 96 kHz boot crashed after %us (record %s), early streak %u%s\r\n", (unsigned)prev.uptime_s,
+               prev.valid ? "valid" : "invalid", (unsigned)c.early_crashes, c.revert ? " -> REVERT: 96 kHz off, class kept" : "");
     }
     s_base_us = time_us_32();
     s_last_s = 0;

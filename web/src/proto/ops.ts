@@ -49,6 +49,12 @@ export const PHONE_FORGET_ALL = 0xff;
 export const HOST_OP_SET_USB_HIDE = 30;
 /** "Phone control": On lets phones find and pair with the dongle, Off stops advertising and drops the phone link (bonds are kept). Allowed over BLE, where only Off matters; only a cable turns it back on. */
 export const HOST_OP_SET_PHONE_CONTROL = 31;
+/**
+ * "96 kHz USB audio": starts a trial of the toggle (composed with any pending class trial) and reboots the dongle.
+ * Allowed over BLE under op 27's 60 s uptime rule. Not in `op_mask` (a u32); offered iff GET_INFO `usbHires.supported`.
+ * TODO(f1rf.16.5 / H4): the card does not send it yet.
+ */
+export const HOST_OP_SET_USB_HIRES = 32;
 export const USB_CLASS_OPTIONS = [
   { id: 1, name: "UAC1" },
   { id: 2, name: "UAC2" },
@@ -209,6 +215,14 @@ export function encodePhoneForgetRequest(seq: number, slot: number): Uint8Array 
   const out = new Uint8Array(REQ_HEADER_LEN + 1);
   writeReqHeader(out, HOST_OP_PHONE_FORGET, seq, 0);
   out[REQ_HEADER_LEN] = slot;
+  return out;
+}
+
+/** Sets a state, never toggles. */
+export function encodeSetUsbHiresRequest(seq: number, on: boolean): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 1);
+  writeReqHeader(out, HOST_OP_SET_USB_HIRES, seq, 0);
+  out[REQ_HEADER_LEN] = on ? 1 : 0;
   return out;
 }
 

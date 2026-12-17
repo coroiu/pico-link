@@ -11,7 +11,7 @@
 // Call once in main(), AFTER the log ring is up and BEFORE
 // pl_persist_usb_class_boot() and pl_panic_report_and_clear(). Reads the
 // previous boot's record and the panic scratch, rewrites the record for this
-// boot, and returns true when the committed Hi-res class must be reverted.
+// boot, and returns true when the committed 96 kHz offer must be reverted.
 bool pl_boot_health_begin(void);
 
 // Record the class this boot enumerates as (after the class decision).

@@ -25,6 +25,14 @@ void pl_usb_uac_mode_init(pl_uac_mode_t mode) {
     }
 }
 
+uint8_t pl_usb_class_id(void) {
+    return s_uac_mode == PL_UAC1 ? 1u : 2u;
+}
+
+bool pl_usb_hires_offered(void) {
+    return PL_HIRES_USB && s_uac_mode == PL_UAC2_HIRES;
+}
+
 uint32_t pl_usb_uac_rate_hz(void) {
     return s_uac_mode == PL_UAC2_HIRES ? 96000u : 48000u;
 }
@@ -80,10 +88,22 @@ bool pl_usb_class_request_switch(uint8_t cls) {
     return true;
 }
 
+bool pl_usb_class_request_hires(bool on) {
+    if (!pl_persist_usb_hires_switch(on)) {
+        return false;
+    }
+    s_switch_pending = true;
+    pl_log("usb-class: 96 kHz %s requested (trial), rebooting once written\r\n", on ? "on" : "off");
+    return true;
+}
+
 void pl_usb_class_status(pl_usb_class_status_t *out) {
     pl_uc_state_t st;
+    pl_uh_state_t uh;
     pl_persist_usb_class_state(&st);
-    out->active = (uint8_t)s_uac_mode;
+    pl_persist_usb_hires_state(&uh);
+    out->active = pl_usb_class_id();
+    out->hires = pl_uc_hires_info_byte(&st, &uh, pl_usb_hires_offered());
     out->committed = st.committed;
     out->trial = st.trial;
     out->trial_attempts = st.trial_attempts;
@@ -140,7 +160,9 @@ void pl_usb_class_service(uint32_t now_ms) {
         s_reboot_armed = true;
         s_reboot_at_ms = now_ms + PL_UC_REBOOT_DELAY_MS;
     }
-    if (s_reboot_armed && (int32_t)(now_ms - s_reboot_at_ms) >= 0) {
+    // Re-check the flush at fire time: a second request staged in the 300 ms window
+    // (a restore carries both a class and a toggle) must be on flash first.
+    if (s_reboot_armed && (int32_t)(now_ms - s_reboot_at_ms) >= 0 && (!s_switch_pending || pl_persist_usb_class_flushed())) {
         pl_reboot_request(PL_REBOOT_TO_FLASH);
         s_reboot_armed = false; // pl_reboot_service() takes it from here
         s_switch_pending = false;

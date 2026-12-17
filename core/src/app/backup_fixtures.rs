@@ -135,6 +135,7 @@ fn source<'a>(presets: &'a PresetStore, paired: &'a [PairedDevice]) -> BackupSou
         phone_control: true,
         button_map: super::hw_button::ButtonMap::default(),
         usb_class: 0,
+        usb_hires: false,
         presets,
         paired,
     }
@@ -336,8 +337,8 @@ fn layout_constants_match_the_design() {
     // Design sec 4.1 originally said 46 (max 1080 B); corrected to 47 (max 1086 B, 1089 B with the brightness setting, 1090 B with the view brightness percent) because the fields it lists sum to 47
     // (6 addr + 1 name_len + 32 name + 4 mru + 1 ldac + 2 preset + 1 flags).
     assert_eq!(DEVICE_REC_LEN, 47);
-    assert_eq!(BACKUP_MAX_LEN, 1116);
-    assert_eq!(BACKUP_MAX_LEN, 24 + 48 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
+    assert_eq!(BACKUP_MAX_LEN, 1119);
+    assert_eq!(BACKUP_MAX_LEN, 24 + 51 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
 }
 
 #[test]
@@ -433,12 +434,35 @@ fn emit_backup_usb_class() {
     assert_eq!(img.usb_class, Some(1));
     assert_eq!(img.skipped_unknown, 0);
     emit("backup-usb-class", &bytes);
-    // 3 (Hi-res, bead pico-link-f1rf.4) is a class too.
+    // 3 (the v0.19/v0.20 Hi-res) is not a class any more: never written.
     src.usb_class = 3;
-    assert_eq!(decode_backup(&encode_backup(&src)).unwrap().usb_class, Some(3));
-    // Anything but 1..=3 is not a class: written never, rejected on read.
+    assert_eq!(encode_backup(&src), none);
+    // Anything but 1 and 2 is not a class: written never, rejected on read.
     src.usb_class = 7;
     assert_eq!(encode_backup(&src), none);
+}
+
+/// Key 12 (bead `pico-link-f1rf.16.8`): the 96 kHz toggle, always written (0 or 1).
+#[test]
+fn emit_backup_usb_hires_key_is_always_written() {
+    let (presets, paired) = two_effects_two_devices();
+    let mut src = source(&presets, &paired);
+    let off = encode_backup(&src);
+    assert!(off.windows(3).any(|w| w == [super::backup::KEY_USB_HIRES, 1, 0]));
+    assert_eq!(decode_backup(&off).unwrap().usb_hires, Some(false));
+    src.usb_hires = true;
+    let on = encode_backup(&src);
+    assert_eq!(on.len(), off.len());
+    assert_eq!(decode_backup(&on).unwrap().usb_hires, Some(true));
+    emit("backup-usb-hires-on", &on);
+    // A value other than 0 or 1 is rejected on read.
+    let mut bad = on.clone();
+    let at = bad.windows(3).position(|w| w == [super::backup::KEY_USB_HIRES, 1, 1]).unwrap();
+    bad[at + 2] = 2;
+    bad[8..12].fill(0);
+    let crc = crc32(&bad);
+    bad[8..12].copy_from_slice(&crc.to_le_bytes());
+    assert!(matches!(decode_backup(&bad), Err(BackupError::InvalidSetting(12))));
 }
 
 #[test]

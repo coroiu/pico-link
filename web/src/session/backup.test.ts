@@ -132,7 +132,7 @@ describe("restore round trip with real fixture bytes", () => {
     const planned = await restorePlan(session, loaded, FAST);
     expect(planned.ok).toBe(true);
     if (!planned.ok) return;
-    expect(planned.value.planToken).toBe(0xe6df);
+    expect(planned.value.planToken).toBe(0x259d);
     expect(planned.value.devices.map((d) => [d.name, d.decision, d.needsPairing, d.effect])).toEqual([
       ["XM5", "newKeyless", true, null],
       ["Pixel Buds", "newKeyless", true, "Warm"],
@@ -269,5 +269,14 @@ describe("restorePlan sends ABORT on failure after staging started (S6 review)",
     expect(!res.ok && res.failure.kind).toBe("transport");
     expect(dev.requests.map((r) => r[1])).toEqual([15, 16, 19]);
     await session.stop();
+  });
+});
+
+describe("backup key 12 (the 96 kHz USB toggle, bead pico-link-f1rf.16.8)", () => {
+  it("decodes from core's fixtures: always written, 0 or 1", () => {
+    const off = decodeBackupImage(new Uint8Array(readFileSync(path.join(FIXTURES_ROOT, "backup", "backup-golden.bin"))));
+    const on = decodeBackupImage(new Uint8Array(readFileSync(path.join(FIXTURES_ROOT, "backup", "backup-usb-hires-on.bin"))));
+    expect(off.usbHires).toBe(0);
+    expect(on.usbHires).toBe(1);
   });
 });

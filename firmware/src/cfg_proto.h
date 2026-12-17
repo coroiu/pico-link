@@ -58,6 +58,10 @@
 // Op 31 (SET_PHONE_CONTROL, bead pico-link-l838.22.4) is allowed over BLE and unguarded:
 // a phone is only linked while phone control is On, so over BLE only Off can matter.
 #define PL_CFG_HOST_OP_SET_PHONE_CONTROL 31
+// Op 32 (SET_USB_HIRES, bead pico-link-f1rf.16.8): body `on` (u8, 0 or 1). Allowed over BLE
+// under the SAME 60 s uptime rule as op 27 (a trial that reboots), never blocked by streaming.
+// UNKNOWN_OP in an image without PL_HIRES_USB (core checks GET_INFO usb_hires bit 0).
+#define PL_CFG_HOST_OP_SET_USB_HIRES 32
 #define PL_CFG_BLE_DENIED_OP_MASK (0x7Fu << PL_CFG_HOST_OP_BACKUP_FIRST)
 
 #endif // PICO_LINK_CFG_PROTO_H

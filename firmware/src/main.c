@@ -459,15 +459,15 @@ _Static_assert(PL_BOARD_UI_HEAP_BYTES >= (uint32_t)PL_BOARD_LCD_WIDTH * PL_BOARD
 
 // Bead pico-link-53wk.3: core mirrors the COMMITTED USB audio class only to put
 // it into a backup image (key 9). Push it once at boot and again whenever a
-// trial commits; 0 = not pushed yet. Classes 1..=3, 3 only in a PL_HIRES_USB image.
+// trial commits; 0 = not pushed yet. Classes 1..=2. The 96 kHz toggle rides the status
+// event (`hires`, the GET_INFO usb_hires byte); there is no separate load event.
 static void push_usb_class_if_changed(struct PlUi *ui) {
     static uint8_t s_pushed;
-    static uint8_t s_pushed_status[6];
+    static uint8_t s_pushed_status[7];
     pl_usb_class_status_t st;
     pl_usb_class_status(&st);
     if (st.committed != s_pushed && pl_uc_class_valid(st.committed)) {
-        // valid = the classes this image runs (1, 2, and 3 only with PL_HIRES_USB):
-        // an OFF image never pushes 3, so a backup never names a class it cannot run.
+        // valid = the classes this image runs (1 and 2): a backup never names a class it cannot run.
         s_pushed = st.committed;
         struct PlEvent event = {
             .version = PL_EVENT_ABI_VERSION,
@@ -480,7 +480,7 @@ static void push_usb_class_if_changed(struct PlUi *ui) {
     // one-shot "went back" notice. Only on change (the snapshot is a short
     // interrupt-disabled copy); the first call always pushes.
     static bool s_status_pushed;
-    const uint8_t cur[6] = {st.active, st.committed, st.trial, st.last_result, (uint8_t)PL_UC_MODES_SUPPORTED, st.last_trial};
+    const uint8_t cur[7] = {st.active, st.committed, st.trial, st.last_result, (uint8_t)PL_UC_MODES_SUPPORTED, st.last_trial, st.hires};
     if (s_status_pushed && memcmp(cur, s_pushed_status, sizeof cur) == 0) {
         return;
     }
@@ -489,7 +489,7 @@ static void push_usb_class_if_changed(struct PlUi *ui) {
     struct PlEvent status = {
         .version = PL_EVENT_ABI_VERSION,
         .tag = PL_EVENT_TAG_USB_CLASS_STATUS,
-        .payload = {.usb_class_status = {.active = cur[0], .committed = cur[1], .trial = cur[2], .last_result = cur[3], .modes_supported = cur[4], .last_trial = cur[5]}},
+        .payload = {.usb_class_status = {.active = cur[0], .committed = cur[1], .trial = cur[2], .last_result = cur[3], .modes_supported = cur[4], .last_trial = cur[5], .hires = cur[6]}},
     };
     pl_ui_push_event(ui, status);
 }
@@ -602,15 +602,20 @@ int main(void) {
     // BEFORE the class decision (the panic record has no uptime and is only
     // reported later). True = a committed Hi-res class crashed early twice.
     const bool uac_crash_revert = pl_boot_health_begin();
-    const uint8_t uac_class = pl_persist_usb_class_boot(&uac_trial_boot, uac_crash_revert);
-    pl_boot_health_set_class(uac_class);
-    // Bead pico-link-f1rf.9/.4: pick the PCM ring rate/capacity from the resolved
-    // class before USB and the UI start: 96 kHz (64 KiB logical) in Hi-res, else
-    // 48 kHz (32 KiB), where the ring behaves exactly as before. Hi-res exists
-    // only when built with PL_HIRES_USB; pl_persist_usb_class_boot() never
-    // returns 3 otherwise.
-    const pl_uac_mode_t uac_mode = uac_class == PL_UC_CLASS_UAC1 ? PL_UAC1 : (uac_class == PL_UC_CLASS_HIRES ? PL_UAC2_HIRES : PL_UAC2);
+    bool uac_hires = false;
+    const uint8_t uac_class = pl_persist_usb_class_boot(&uac_trial_boot, uac_crash_revert, &uac_hires);
+    // Bead pico-link-f1rf.9/.4/.16.8: pick the PCM ring rate/capacity from the resolved
+    // (class, 96 kHz) pair before USB and the UI start: 96 kHz (64 KiB logical)
+    // when 96 kHz is offered, else 48 kHz (32 KiB), where the ring behaves exactly
+    // as before. INTERIM BRIDGE (until H2, f1rf.16.3): the only 96 kHz descriptor
+    // set is the one-rate UAC2 one, so (UAC2, on) maps to PL_UAC2_HIRES and
+    // (UAC1, on) stays plain 48 kHz UAC1 (stored and reported, not offered).
+    // The toggle is false without PL_HIRES_USB.
+    const pl_uac_mode_t uac_mode = uac_class == PL_UC_CLASS_UAC1 ? PL_UAC1 : (uac_hires ? PL_UAC2_HIRES : PL_UAC2);
     pl_usb_uac_mode_init(uac_mode);
+    // bit 7 = 96 kHz offered (usb_class_logic.h pl_uc_run_byte): what the NEXT boot's
+    // crash rule reads; recorded from what the descriptors really offer.
+    pl_boot_health_set_class(pl_uc_run_byte(pl_usb_class_id(), pl_usb_hires_offered()));
     (void)pl_pcm_set_rate_hz(pl_usb_uac_rate_hz());
     pl_usb_class_trial_begin(uac_trial_boot);
     tusb_init(BOARD_TUD_RHPORT, &dev_init);

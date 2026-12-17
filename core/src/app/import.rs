@@ -88,6 +88,8 @@ pub(crate) struct ImportSettingsState {
     pub button_map: ButtonMap,
     /// The committed USB audio class, `0` = unknown (bead `pico-link-53wk.3`).
     pub usb_class: u8,
+    /// The committed 96 kHz toggle (bead `pico-link-f1rf.16.8`).
+    pub usb_hires: bool,
 }
 
 /// Everything the plan reads from the live model.
@@ -136,6 +138,8 @@ pub(crate) struct ImportApplied {
     pub button_map: Option<ButtonMap>,
     /// The class to request as a TRIAL once the rest of the restore has landed.
     pub usb_class: Option<u8>,
+    /// The 96 kHz toggle to request in the SAME trial as `usb_class`.
+    pub usb_hires: Option<bool>,
     pub effect_writes: u8,
     pub device_writes: u8,
     /// `(destination preset id, image effect index)` per queued `SavePreset`,
@@ -225,6 +229,7 @@ fn settings_changed(image: &BackupImage, s: &ImportSettingsState) -> u8 {
         image.phone_control.is_some_and(|v| v != s.phone_control),
         image.button_map.is_some_and(|v| v != s.button_map),
         image.usb_class.is_some_and(|v| v != s.usb_class),
+        image.usb_hires.is_some_and(|v| v != s.usb_hires),
     ];
     small(changed.iter().filter(|c| **c).count())
 }
@@ -368,6 +373,7 @@ pub(crate) fn apply_import(plan: &ImportPlan, settings: &ImportSettingsState, pr
         phone_control: plan.image.phone_control.filter(|v| *v != settings.phone_control),
         button_map: plan.image.button_map.filter(|v| *v != settings.button_map),
         usb_class: plan.image.usb_class.filter(|v| *v != settings.usb_class),
+        usb_hires: plan.image.usb_hires.filter(|v| *v != settings.usb_hires),
         effect_writes,
         device_writes,
         effect_targets,
@@ -406,11 +412,12 @@ mod tests {
             phone_control: true,
             button_map: ButtonMap::default(),
             usb_class: 0,
+            usb_hires: false,
         }
     }
 
     fn settings_default() -> ImportSettingsState {
-        ImportSettingsState { display: DisplaySettings::default(), cushion: CushionPolicy::default(), abr_floor: AbrFloor::default(), np: np(true), brightness: ScreenBrightness::default(), audio_warnings: false, usb_hide: false, phone_control: true, button_map: ButtonMap::default(), usb_class: 0 }
+        ImportSettingsState { display: DisplaySettings::default(), cushion: CushionPolicy::default(), abr_floor: AbrFloor::default(), np: np(true), brightness: ScreenBrightness::default(), audio_warnings: false, usb_hide: false, phone_control: true, button_map: ButtonMap::default(), usb_class: 0, usb_hires: false }
     }
 
     fn image(presets: &PresetStore, paired: &[PairedDevice]) -> Vec<u8> {
@@ -427,6 +434,7 @@ mod tests {
             phone_control: s.phone_control,
             button_map: s.button_map,
             usb_class: s.usb_class,
+            usb_hires: s.usb_hires,
             presets,
             paired,
         })
@@ -574,6 +582,7 @@ mod tests {
             phone_control: true,
             button_map: ButtonMap::default(),
             usb_class: 0,
+            usb_hires: false,
             presets: &presets,
             paired: &paired,
         });
@@ -608,6 +617,7 @@ mod tests {
                 phone_control: true,
                 button_map: ButtonMap::default(),
                 usb_class: 0,
+                usb_hires: false,
                 presets: &presets,
                 paired: &paired,
             })
@@ -650,6 +660,7 @@ mod tests {
                 phone_control: on,
                 button_map: s.button_map,
                 usb_class: 0,
+                usb_hires: false,
                 presets: &presets,
                 paired: &paired,
             })
@@ -708,6 +719,7 @@ mod tests {
                 phone_control: s.phone_control,
                 button_map: map,
                 usb_class: 0,
+                usb_hires: false,
                 presets: &presets,
                 paired: &paired,
             })

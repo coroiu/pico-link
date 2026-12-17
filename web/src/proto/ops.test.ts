@@ -4,7 +4,7 @@
 // input-validation errors, and round-tripping the `*ForTest` encoders
 // `FakeTransport`/tests use to synthesize device replies.
 import { describe, expect, it } from "vitest";
-import { decodeOpStatus, decodeParseApoResult, encodeOpStatusForTest, encodeParseApoResultForTest, encodePreviewRequest, encodeSaveEffectRequest, encodeSetUsbClassRequest, encodeSetPhoneControlRequest, encodeSetUsbHideRequest, HOST_OP_PARSE_APO, HOST_OP_SET_USB_CLASS, HOST_OP_SET_PHONE_CONTROL, HOST_OP_PHONE_ALLOW, HOST_OP_PHONE_FORGET, PHONE_FORGET_ALL, encodePhoneAllowRequest, encodePhoneForgetRequest, HOST_OP_SET_USB_HIDE, OP_PROTO, OpError, USB_CLASS_OPTIONS } from "./ops";
+import { decodeOpStatus, decodeParseApoResult, encodeOpStatusForTest, encodeParseApoResultForTest, encodePreviewRequest, encodeSaveEffectRequest, encodeSetUsbClassRequest, encodeSetPhoneControlRequest, encodeSetUsbHiresRequest, HOST_OP_SET_USB_HIRES, encodeSetUsbHideRequest, HOST_OP_PARSE_APO, HOST_OP_SET_USB_CLASS, HOST_OP_SET_PHONE_CONTROL, HOST_OP_PHONE_ALLOW, HOST_OP_PHONE_FORGET, PHONE_FORGET_ALL, encodePhoneAllowRequest, encodePhoneForgetRequest, HOST_OP_SET_USB_HIDE, OP_PROTO, OpError, USB_CLASS_OPTIONS } from "./ops";
 import { encodePresetBlob } from "./library";
 
 const blob = encodePresetBlob({ name: "Warm", crossfeed: "off", bands: [], preamp: { kind: "auto" }, eqLocked: false });
@@ -78,5 +78,13 @@ describe("phone ops 28 and 29", () => {
     expect(HOST_OP_PHONE_FORGET).toBe(29);
     expect(Array.from(encodePhoneForgetRequest(6, 2))).toEqual([OP_PROTO, 29, 6, 0, 2]);
     expect(Array.from(encodePhoneForgetRequest(6, PHONE_FORGET_ALL))).toEqual([OP_PROTO, 29, 6, 0, 0xff]);
+  });
+});
+
+describe("encodeSetUsbHiresRequest (op 32)", () => {
+  it("sets a state, never toggles", () => {
+    expect(HOST_OP_SET_USB_HIRES).toBe(32);
+    expect(Array.from(encodeSetUsbHiresRequest(4, true))).toEqual([OP_PROTO, 32, 4, 0, 1]);
+    expect(Array.from(encodeSetUsbHiresRequest(5, false))).toEqual([OP_PROTO, 32, 5, 0, 0]);
   });
 });

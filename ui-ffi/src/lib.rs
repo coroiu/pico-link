@@ -2203,6 +2203,20 @@ pub struct PlUsbClassStatusPayload {
     /// meaningful while `last_result` is `2`. Appended, additive: a producer that
     /// predates it leaves `0`, which core reads as "unknown".
     pub last_trial: u8,
+    /// Bead `pico-link-f1rf.16.8`: the GET_INFO `usb_hires` byte (bit 0 supported,
+    /// 1 on, 2 offered this boot, 3 change pending, 4 last revert was the 96 kHz
+    /// change). Appended, additive: a producer that predates it leaves `0` =
+    /// "no 96 kHz toggle in this image".
+    pub hires: u8,
+}
+
+/// Payload of `PlCommandTag::SetUsbHires` (bead `pico-link-f1rf.16.8`): `1` = turn the
+/// 96 kHz USB toggle on, `0` = off. C starts a trial of the (class, 96 kHz) pair
+/// (`PL:S:15` + `PL:S:12`) and reboots; the state returns in `UsbClassStatus.hires`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlUsbHiresPayload {
+    pub on: u8,
 }
 
 /// One bonded phone in [`PlPhonesPayload`] (bead `pico-link-l838.4`).
@@ -3992,7 +4006,7 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             // SAFETY: `tag` says this union holds `usb_class_status`, five `u8`s;
             // core normalises anything that is not a class.
             let payload = unsafe { event.payload.usb_class_status };
-            Event::UsbClassStatus { active: payload.active, committed: payload.committed, trial: payload.trial, last_result: payload.last_result, modes_supported: payload.modes_supported, last_trial: payload.last_trial }
+            Event::UsbClassStatus { active: payload.active, committed: payload.committed, trial: payload.trial, last_result: payload.last_result, modes_supported: payload.modes_supported, last_trial: payload.last_trial, hires: payload.hires }
         }
         PlEventTag::PhonesChanged => {
             // SAFETY: `tag` says this union holds `phones`: plain `u8`s only, so
@@ -4295,6 +4309,10 @@ pub enum PlCommandTag {
     /// Bead `pico-link-l838.22.4`: apply and persist "Phone control" (`PL:S:14`,
     /// HOST_OP 31 or the Settings row). See [`PlPhoneControlPayload`]. Additive.
     SetPhoneControl = 30,
+    /// Bead `pico-link-f1rf.16.8`: start a trial of the 96 kHz USB toggle (HOST_OP 32
+    /// or a restored backup's key 12) and reboot once both records are on flash.
+    /// See [`PlUsbHiresPayload`]. Additive: no [`PL_COMMAND_ABI_VERSION`] bump.
+    SetUsbHires = 31,
 }
 
 /// [`PlCommand`]'s payload when `tag == PlCommandTag::Connect`.
@@ -4502,6 +4520,8 @@ pub union PlCommandPayload {
     pub usb_hide: PlUsbHidePayload,
     /// See [`PlPhoneControlPayload`].
     pub phone_control: PlPhoneControlPayload,
+    /// See [`PlUsbHiresPayload`].
+    pub usb_hires: PlUsbHiresPayload,
     pub button_map: PlButtonMapPayload,
     /// See [`PlSavePresetPayload`]'s doc comment. Bead pico-link-ryw.5.
     pub save_preset: PlSavePresetPayload,
@@ -4705,6 +4725,11 @@ fn pl_command_from(command: Command) -> PlCommand {
             version: PL_COMMAND_ABI_VERSION,
             tag: PlCommandTag::PhoneConfirm,
             payload: PlCommandPayload { phone_confirm: PlPhoneConfirmPayload { gen, accept: u8::from(accept) } },
+        },
+        Command::SetUsbHires { on } => PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::SetUsbHires,
+            payload: PlCommandPayload { usb_hires: PlUsbHiresPayload { on: u8::from(on) } },
         },
         Command::SetPhoneControl { on } => PlCommand {
             version: PL_COMMAND_ABI_VERSION,
@@ -6597,7 +6622,7 @@ mod tests {
             let status = |active, committed, trial, last_result| PlEvent {
                 version: PL_EVENT_ABI_VERSION,
                 tag: PlEventTag::UsbClassStatus as u32,
-                payload: PlEventPayload { usb_class_status: PlUsbClassStatusPayload { active, committed, trial, last_result, modes_supported: 6, last_trial: 0 } },
+                payload: PlEventPayload { usb_class_status: PlUsbClassStatusPayload { active, committed, trial, last_result, modes_supported: 6, last_trial: 0, hires: 0 } },
             };
             pl_ui_push_event(ui, status(2, 2, 0, 2));
             assert_eq!((*ui).app.model().usb_class.last_result, 2);
@@ -7638,6 +7663,32 @@ mod tests {
             let command = pl_ui_poll_command(ui);
             assert_eq!(command.tag as u32, PlCommandTag::SetPhoneControl as u32);
             assert_eq!(command.payload.phone_control.on, 1);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn usb_hires_status_byte_and_op_32_cross_the_ffi() {
+        let ui = new_ui();
+        unsafe {
+            let request = [1u8, 32, 1, 0, 1];
+            let mut out = [0u8; pico_link_core::app::MAX_OP_STATUS_LEN];
+            // Before a status reports the toggle supported, op 32 is refused and queues nothing.
+            assert!(pl_ui_host_op(ui, request.as_ptr(), request.len(), out.as_mut_ptr(), out.len()) > 0);
+            assert_eq!(pl_ui_poll_command(ui).tag as u32, PlCommandTag::None as u32);
+            // bit 0 supported, bit 1 on, bit 4 last revert was the 96 kHz change.
+            pl_ui_push_event(ui, PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::UsbClassStatus as u32,
+                payload: PlEventPayload { usb_class_status: PlUsbClassStatusPayload { active: 2, committed: 2, trial: 0, last_result: 0, modes_supported: 6, last_trial: 0, hires: 0x13 } },
+            });
+            let h = (*ui).app.model().usb_class.hires;
+            assert!(h.supported && h.on && h.last_revert && !h.offered && !h.pending);
+            assert!(pl_ui_host_op(ui, request.as_ptr(), request.len(), out.as_mut_ptr(), out.len()) > 0);
+            let command = pl_ui_poll_command(ui);
+            assert_eq!(command.tag as u32, PlCommandTag::SetUsbHires as u32);
+            assert_eq!(command.payload.usb_hires.on, 1);
+            assert_eq!(PlCommandTag::SetUsbHires as u32, 31);
             pl_ui_destroy(ui);
         }
     }

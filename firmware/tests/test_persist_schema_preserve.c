@@ -704,7 +704,16 @@ static void put_uc(uint8_t version, uint8_t committed, uint8_t trial, uint8_t at
     fake_store(NULL, uc_tag(), r, (uint32_t)(7 + pad));
 }
 
-static uint8_t uc_boot(bool *trial) { return pl_persist_usb_class_boot(trial, false); }
+static bool s_boot_hi;
+static uint8_t uc_boot(bool *trial) { return pl_persist_usb_class_boot(trial, false, &s_boot_hi); }
+static uint32_t uh_tag(void) { return TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_USB_HIRES); }
+static void put_uh(uint8_t version, uint8_t on, uint8_t pending, bool good_crc, int pad) {
+    uint8_t r[16] = {version, on, pending};
+    uint16_t crc = pl_persist_crc16(r, 3);
+    r[3] = (uint8_t)(good_crc ? crc : crc ^ 0x55);
+    r[4] = (uint8_t)((good_crc ? crc : crc ^ 0x55) >> 8);
+    fake_store(NULL, uh_tag(), r, (uint32_t)(5 + pad));
+}
 
 static void uc_virgin_store_gets_default(void) {
     pl_persist_open();
@@ -745,21 +754,62 @@ static void uc_existing_probe(void) {
 }
 
 #if PL_HIRES_USB
-// Hi-res (bead pico-link-f1rf.4): a committed 3 boots Hi-res and the record is untouched;
-// a pending trial of 3 starts a trial boot and the counted attempt reaches flash.
-static void uc_hires_class_boots_and_trials(void) {
+// bead pico-link-f1rf.16.8: the old class 3 migrates to class 2 + toggle on, through the real
+// persist.c; the rewrite is idempotent and PL:S:15 is written before PL:S:12.
+static void uc_legacy_class_3_migrates(void) {
     pl_persist_open();
     bool trial = true;
     memset(s_flash, 0, sizeof(s_flash));
     put_uc(1, 3, 0, 0, 0, true, 0);
-    fake_tag_t before = *fake_find(uc_tag());
-    assert(uc_boot(&trial) == PL_UC_CLASS_HIRES && !trial);
-    assert(memcmp(&before, fake_find(uc_tag()), sizeof(before)) == 0);
+    assert(uc_boot(&trial) == PL_UC_CLASS_UAC2 && !trial && s_boot_hi);
+    fake_tag_t *t = fake_find(uc_tag());
+    assert(t && t->data[1] == 2 && t->data[2] == 0);
+    fake_tag_t *h = fake_find(uh_tag());
+    assert(h && h->len == 5 && h->data[0] == 1 && h->data[1] == 1 && h->data[2] == 0);
+    // Rerun: nothing more to do, same answer.
+    fake_tag_t b12 = *fake_find(uc_tag()), b15 = *fake_find(uh_tag());
+    assert(uc_boot(&trial) == PL_UC_CLASS_UAC2 && !trial && s_boot_hi);
+    assert(memcmp(&b12, fake_find(uc_tag()), sizeof(b12)) == 0 && memcmp(&b15, fake_find(uh_tag()), sizeof(b15)) == 0);
+    // A pending trial of 3 from class 2: a trial of (2, 96 kHz on) with attempt 1 recorded.
     memset(s_flash, 0, sizeof(s_flash));
     put_uc(1, 2, 3, 0, 0, true, 0);
-    assert(uc_boot(&trial) == PL_UC_CLASS_HIRES && trial);
-    fake_tag_t *t = fake_find(uc_tag());
-    assert(t && t->data[1] == 2 && t->data[2] == 3 && t->data[3] == 1); // committed 2, trial 3, attempts 1
+    assert(uc_boot(&trial) == PL_UC_CLASS_UAC2 && trial && s_boot_hi);
+    t = fake_find(uc_tag());
+    assert(t && t->data[1] == 2 && t->data[2] == 2 && t->data[3] == 1);
+    h = fake_find(uh_tag());
+    assert(h && h->data[1] == 0 && h->data[2] == 2); // on 0, pending ON
+}
+
+// A toggle on in PL:S:15 is read; a foreign (newer / corrupt-length) record is kept and the
+// toggle reads off; a virgin store creates no PL:S:15.
+static void uc_hires_record_kinds(void) {
+    pl_persist_open();
+    bool trial;
+    memset(s_flash, 0, sizeof(s_flash));
+    put_uc(1, 2, 0, 0, 0, true, 0);
+    put_uh(1, 1, 0, true, 0);
+    assert(uc_boot(&trial) == PL_UC_CLASS_UAC2 && !trial && s_boot_hi);
+    memset(s_flash, 0, sizeof(s_flash));
+    put_uc(1, 2, 0, 0, 0, true, 0);
+    put_uh(2, 1, 0, true, 0); // newer version: kept, toggle off
+    fake_tag_t before = *fake_find(uh_tag());
+    assert(uc_boot(&trial) == PL_UC_CLASS_UAC2 && !trial && !s_boot_hi);
+    assert(memcmp(&before, fake_find(uh_tag()), sizeof(before)) == 0);
+    memset(s_flash, 0, sizeof(s_flash));
+    assert(uc_boot(&trial) == PL_USB_UAC_DEFAULT && !s_boot_hi);
+    assert(fake_find(uh_tag()) == NULL);
+}
+#else
+// Without the toggle the image never reads or writes PL:S:15 and a stored class 3 is a kept unknown class.
+static void uc_no_hires_leaves_s15_alone(void) {
+    pl_persist_open();
+    bool trial;
+    memset(s_flash, 0, sizeof(s_flash));
+    put_uc(1, 2, 0, 0, 0, true, 0);
+    put_uh(1, 1, 0, true, 0);
+    fake_tag_t before = *fake_find(uh_tag());
+    assert(uc_boot(&trial) == PL_UC_CLASS_UAC2 && !trial && !s_boot_hi);
+    assert(memcmp(&before, fake_find(uh_tag()), sizeof(before)) == 0);
 }
 #endif
 
@@ -796,7 +846,7 @@ static void uc_foreign_record_is_kept(void) {
 // A valid (CRC-good, v1) record holding a class from newer firmware (3 = Hi-res)
 // after a downgrade: UAC2 this boot, record byte-identical (bead pico-link-f1rf.2).
 // With PL_HIRES_USB the same holds for 4, the first class beyond Hi-res; 3 is then
-// a real class (uc_hires_class_boots_and_trials below).
+// a migrated legacy class (uc_legacy_class_3_migrates above).
 #define UC_FUTURE (PL_HIRES_USB ? 4 : 3)
 static void uc_unknown_class_value_is_kept(void) {
     pl_persist_open();
@@ -872,7 +922,10 @@ int main(void) {
     run("usb class: foreign record is kept", uc_foreign_record_is_kept);
     run("usb class: unknown class value is kept", uc_unknown_class_value_is_kept);
 #if PL_HIRES_USB
-    run("usb class: Hi-res class boots and trials", uc_hires_class_boots_and_trials);
+    run("usb class: legacy class 3 migrates", uc_legacy_class_3_migrates);
+    run("usb class: PL:S:15 record kinds", uc_hires_record_kinds);
+#else
+    run("usb class: no toggle leaves PL:S:15 alone", uc_no_hires_leaves_s15_alone);
 #endif
     run("usb class: trial counts attempts then reverts", uc_valid_trial_counts_attempts);
     run("usb class: failed attempt write means no trial", uc_failed_attempt_write_means_no_trial);

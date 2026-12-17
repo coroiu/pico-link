@@ -441,16 +441,27 @@ void pl_persist_open(void);
 // uncommitted trial. Requires pl_persist_open().
 // `crash_revert`: boot_health.c saw PL_UC_CRASH_LIMIT early crashes of a committed
 // Hi-res class (bead pico-link-f1rf.10): revert it to UAC2 and persist.
-uint8_t pl_persist_usb_class_boot(bool *trial_boot, bool crash_revert);
+// Bead pico-link-f1rf.16.8: `crash_revert` now means "the toggle crashed early": the
+// 96 kHz toggle goes off and the class is kept. Also reads PL:S:15 (the 96 kHz
+// toggle, usb_class_logic.h), migrates a v0.19/v0.20 class 3 to class 2 + toggle
+// on, and returns the toggle this boot enumerates with in `*hires` (may be NULL).
+uint8_t pl_persist_usb_class_boot(bool *trial_boot, bool crash_revert, bool *hires);
 
 // Live PL:S:12 state (RAM; what the next flush writes).
 void pl_persist_usb_class_state(pl_uc_state_t *out);
+// Live PL:S:15 state (RAM): the committed toggle and the pending rider.
+void pl_persist_usb_hires_state(pl_uh_state_t *out);
+// True when this boot's enumeration offered 96 kHz per the persisted decision.
+bool pl_persist_usb_hires_boot_offered(void);
 
 // Thread context. Commit the pending trial / start a trial of `cls` / clear
 // the one-shot result. Each updates RAM at once and stages the flash write;
 // returns true when the state changed.
 bool pl_persist_usb_class_commit(void);
 bool pl_persist_usb_class_switch(uint8_t cls);
+// Bead pico-link-f1rf.16.8 (op 32): start a trial of the 96 kHz toggle, composed onto
+// the pending candidate. Always false in an image without PL_HIRES_USB.
+bool pl_persist_usb_hires_switch(bool on);
 bool pl_persist_usb_class_ack_result(void);
 
 // True once every staged PL:S:12 change is on flash (a switch reboots on this).
@@ -678,6 +689,10 @@ typedef enum {
 // advertising and no phone link; bonds are kept). A new record: no schema bump,
 // absent means On.
 #define PL_PERSIST_INDEX_PHONE_CONTROL 14u
+// Bead pico-link-f1rf.16.8: PL:S:15, the 96 kHz USB toggle [version 1, on, pending]
+// + CRC (usb_class_logic.h). A new record: no schema bump, absent means Off. Read
+// BEFORE tusb_init(), by pl_persist_usb_class_boot(); always written BEFORE PL:S:12.
+#define PL_PERSIST_INDEX_USB_HIRES 15u
 // Bead pico-link-ryw.15: PL:S:3, a FOURTH, independent record under
 // PL_PERSIST_KIND_SETTINGS -- the durable preset-id high-water mark. Own
 // index (3), own version byte (PL_PERSIST_PRESET_NEXT_ID_VERSION in
