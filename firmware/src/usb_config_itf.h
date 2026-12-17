@@ -279,12 +279,12 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
 #define PL_CFG_RADIO_PROTO_VERSION 1
 
 // --- GET_BACKUP (0x09) -- bead pico-link-vu67.7 ---
-// Publish buffer for the backup image (core's BACKUP_MAX_LEN is 1113; 1536
+// Publish buffer for the backup image (core's BACKUP_MAX_LEN is 1116; 1536
 // leaves headroom, same as the library buffer) and the max length reported
 // via GET_INFO's `backup_max_len` (info_ver 3). pl_ui_backup_image must be
 // given a cap >= PL_CFG_BACKUP_MAX_LEN.
 #define PL_CONFIG_BACKUP_BUF_LEN 1536
-#define PL_CFG_BACKUP_MAX_LEN 1113
+#define PL_CFG_BACKUP_MAX_LEN 1116
 _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image must fit the publish buffer");
 
 // --- HOST_OP (0x06) / GET_OP_STATUS (0x07) -- bead pico-link-jyhk.21 ---
@@ -309,7 +309,8 @@ _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image 
 // (v6 and v7 never shipped: v0.18.0 speaks v5.)
 // info_ver 9 (bead pico-link-dag6.6) appends one byte, `usb_hide` (100 bytes).
 // info_ver 10 (bead pico-link-f1rf.6) appends one byte, `usb_class_last_trial` (101 bytes).
-#define PL_CFG_INFO_VERSION            10
+// info_ver 11 (bead pico-link-l838.22.4) appends one byte, `phone_control` (102 bytes).
+#define PL_CFG_INFO_VERSION            11
 #define PL_CFG_IMPORT_PROTO_VERSION    1
 #define PL_CFG_STATUS_VERSION          1
 #define PL_CFG_TELEMETRY_PROTO_VERSION 1
@@ -363,6 +364,8 @@ _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image 
      (1u << 27) | \
      /* bead pico-link-dag6.6: SET_USB_HIDE. Allowed over BLE (it never reboots; Off brings the card back). */ \
      (1u << 30) | \
+     /* bead pico-link-l838.22.4: SET_PHONE_CONTROL -- only where BLE control is built; allowed over BLE. */ \
+     (PL_BLE_CONTROL ? (1u << 31) : 0u) | \
      /* bead pico-link-g40i.4: SET_BUTTON_MAP, only where there is the button (board.h). */ \
      (PL_BOARD_HAS_BOOTSEL_BUTTON ? (1u << 24) : 0u) | \
      /* bead pico-link-l838.4: PHONE_ALLOW, PHONE_FORGET -- only where BLE control is built. */ \
@@ -402,7 +405,7 @@ typedef struct __attribute__((packed)) {
     uint32_t op_mask;
     uint16_t library_max_len;
     // --- info_ver 3 append (bead pico-link-vu67.7): the largest backup
-    // image GET_BACKUP can serve (core's BACKUP_MAX_LEN, 1113). ---
+    // image GET_BACKUP can serve (core's BACKUP_MAX_LEN, 1116). ---
     uint16_t backup_max_len;
     // --- info_ver 4 append (bead pico-link-1q4u.19): PL_CFG_FEATURE_*. ---
     uint8_t features;
@@ -446,7 +449,13 @@ typedef struct __attribute__((packed)) {
     // is 2 (reverted); RAM-only in C, so it survives only until a power cycle. A
     // host names the failed mode with it and falls back to generic words on 0. ---
     uint8_t usb_class_last_trial;
+    // --- info_ver 11 append (bead pico-link-l838.22.4): PL_CFG_PHONE_CONTROL_ON =
+    // the Phone control setting is On; PL_CFG_PHONE_CONTROL_CONFIRM = a phone request
+    // is waiting for a human on the dongle. Zero without BLE control. ---
+    uint8_t phone_control;
 } pl_cfg_info_wire_t;
+#define PL_CFG_PHONE_CONTROL_ON      (1u << 0)
+#define PL_CFG_PHONE_CONTROL_CONFIRM (1u << 1)
 #define PL_CFG_USB_HIDE_ENABLED (1u << 0)
 #define PL_CFG_USB_HIDE_HIDDEN  (1u << 1)
 
@@ -465,7 +474,8 @@ typedef struct __attribute__((packed)) {
 // must also update whichever fixture golden it affects (and bump the
 // affected PL_CFG_*_VERSION) or the web companion's GET_INFO decode
 // silently breaks against real hardware.
-_Static_assert(sizeof(pl_cfg_info_wire_t) == 101, "pl_cfg_info_wire_t size changed -- info_ver 10 is 100 (v9: 99 (v8: 62 (v6) + 3 BLE u8 + esp_state + esp_version_len + esp_version[32]) + usb_hide) + usb_class_last_trial");
+_Static_assert(sizeof(pl_cfg_info_wire_t) == 102, "pl_cfg_info_wire_t size changed -- info_ver 11 is 101 (v10: 100 (v9: 99 (v8: 62 (v6) + 3 BLE u8 + esp_state + esp_version_len + esp_version[32]) + usb_hide) + usb_class_last_trial) + phone_control");
+_Static_assert(offsetof(pl_cfg_info_wire_t, phone_control) == 101, "phone_control moved");
 _Static_assert(offsetof(pl_cfg_info_wire_t, usb_hide) == 99, "usb_hide moved");
 _Static_assert(offsetof(pl_cfg_info_wire_t, usb_class_last_trial) == 100, "usb_class_last_trial moved");
 _Static_assert(offsetof(pl_cfg_info_wire_t, usb_class_last_result) == 60, "usb_class_last_result moved");

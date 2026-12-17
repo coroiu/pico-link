@@ -55,6 +55,9 @@
 #define PL_CFG_HOST_OP_SET_USB_CLASS 27
 // Op 30 (SET_USB_HIDE, bead pico-link-dag6.6) is allowed over BLE and unguarded.
 #define PL_CFG_HOST_OP_SET_USB_HIDE 30
+// Op 31 (SET_PHONE_CONTROL, bead pico-link-l838.22.4) is allowed over BLE and unguarded:
+// a phone is only linked while phone control is On, so over BLE only Off can matter.
+#define PL_CFG_HOST_OP_SET_PHONE_CONTROL 31
 #define PL_CFG_BLE_DENIED_OP_MASK (0x7Fu << PL_CFG_HOST_OP_BACKUP_FIRST)
 
 #endif // PICO_LINK_CFG_PROTO_H

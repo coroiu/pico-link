@@ -102,6 +102,9 @@ pub(crate) const KEY_USB_CLASS: u8 = 9;
 /// "Hide USB audio" (bead `pico-link-dag6.6`): one byte `1`, written only when
 /// On, so absent (every older image, and every image with it Off) reads back as Off.
 pub(crate) const KEY_USB_HIDE: u8 = 10;
+/// "Phone control" (bead `pico-link-l838.22.4`): one byte `0` or `1`, ALWAYS
+/// written (default On). Absent (every older image) leaves the setting unchanged.
+pub(crate) const KEY_PHONE_CONTROL: u8 = 11;
 /// The longest timeout, in seconds, a pre-aurora reader accepts in key 1.
 const LEGACY_MAX_TIMEOUT_S: u16 = 300;
 
@@ -114,10 +117,10 @@ pub(crate) const DEVICE_FLAG_BONDED: u8 = 1 << 0;
 const DEVICE_FLAG_CODEC_SHIFT: u8 = 1;
 const DEVICE_FLAG_CODEC_MASK: u8 = 0b111;
 
-/// Largest image: header + settings (4 + entries sized 2+3, 2+1, 2+1, 2+2, 2+1, 2+1, 2+7, 2+1, 2+3, 2+1)
-/// + effects + devices. 1113 B with keys 6 to 10 (design sec 4.1 said 1080 from a 46-byte device record; the listed fields sum to 47).
+/// Largest image: header + settings (4 + entries sized 2+3, 2+1, 2+1, 2+2, 2+1, 2+1, 2+7, 2+1, 2+3, 2+1, 2+1)
+/// + effects + devices. 1116 B with keys 6 to 11 (design sec 4.1 said 1080 from a 46-byte device record; the listed fields sum to 47).
 pub(crate) const BACKUP_MAX_LEN: usize =
-    HEADER_LEN + (4 + 5 + 3 + 3 + 4 + 3 + 9 + 3 + 5 + 3 + 3) + (4 + 2 + MAX_PRESETS * EFFECT_REC_LEN) + (4 + 2 + MAX_PAIRED_DEVICES * DEVICE_REC_LEN);
+    HEADER_LEN + (4 + 5 + 3 + 3 + 4 + 3 + 9 + 3 + 5 + 3 + 3 + 3) + (4 + 2 + MAX_PRESETS * EFFECT_REC_LEN) + (4 + 2 + MAX_PAIRED_DEVICES * DEVICE_REC_LEN);
 
 /// IEEE 802.3 CRC-32 (reflected, poly 0xEDB88320, init/xorout 0xFFFFFFFF).
 /// Bitwise: images are about 1 KB and this runs on a user action.
@@ -143,6 +146,7 @@ pub(crate) struct BackupSource<'a> {
     pub brightness: ScreenBrightness,
     pub audio_warnings: bool,
     pub usb_hide: bool,
+    pub phone_control: bool,
     pub button_map: ButtonMap,
     /// `0` = unknown: key 9 is left out.
     pub usb_class: u8,
@@ -231,6 +235,7 @@ pub(crate) fn encode_backup(src: &BackupSource<'_>) -> Vec<u8> {
         push_setting(&mut settings, KEY_USB_HIDE, &[1]);
     }
     push_setting(&mut settings, KEY_BUTTON_MAP, &src.button_map.to_wire());
+    push_setting(&mut settings, KEY_PHONE_CONTROL, &[u8::from(src.phone_control)]);
     if matches!(src.usb_class, 1..=3) {
         push_setting(&mut settings, KEY_USB_CLASS, &[src.usb_class]);
     }
@@ -334,6 +339,8 @@ pub(crate) struct BackupImage {
     pub audio_warnings: bool,
     /// Not an `Option`: an absent key means Off (see [`KEY_USB_HIDE`]).
     pub usb_hide: bool,
+    /// `Some` only when the image carried key 11; absent means "no change".
+    pub phone_control: Option<bool>,
     /// `Some` only when the image carried key 8; absent means "no change".
     pub button_map: Option<ButtonMap>,
     /// `Some(1 | 2)` only when the image carried key 9; absent means "no change".
@@ -385,6 +392,7 @@ pub(crate) fn decode_backup(bytes: &[u8]) -> Result<BackupImage, BackupError> {
         brightness: None,
         audio_warnings: false,
         usb_hide: false,
+        phone_control: None,
         button_map: None,
         usb_class: None,
         effects: Vec::new(),
@@ -490,6 +498,11 @@ fn decode_settings(mut p: &[u8], img: &mut BackupImage) -> Result<(), BackupErro
             },
             KEY_USB_HIDE => match value.first() {
                 Some(&v @ (0 | 1)) => img.usb_hide = v == 1,
+                Some(_) => return Err(BackupError::InvalidSetting(key)),
+                None => return Err(BackupError::Malformed),
+            },
+            KEY_PHONE_CONTROL => match value.first() {
+                Some(&v @ (0 | 1)) => img.phone_control = Some(v == 1),
                 Some(_) => return Err(BackupError::InvalidSetting(key)),
                 None => return Err(BackupError::Malformed),
             },

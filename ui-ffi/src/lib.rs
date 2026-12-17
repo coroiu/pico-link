@@ -2267,6 +2267,15 @@ pub struct PlUsbHidePayload {
     pub on: u8,
 }
 
+/// Payload of `PlEventTag::PhoneControlLoaded` and `PlCommandTag::SetPhoneControl`
+/// (bead `pico-link-l838.22.4`): `1` = phone control On (the default). C persists it
+/// as `PL:S:14` and applies it live.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlPhoneControlPayload {
+    pub on: u8,
+}
+
 /// Payload of `PlEventTag::ScreenBrightnessLoaded` and
 /// `PlCommandTag::SetScreenBrightness` (bead `pico-link-3eic`): the global
 /// screen brightness percent. C stores it opaque (`PL:S:5`).
@@ -3217,6 +3226,10 @@ pub enum PlEventTag {
     /// Bead `pico-link-dag6.6`: C's persisted "Hide USB audio" flag (`PL:S:13`),
     /// pushed at boot only while On. Purely additive. See [`PlUsbHidePayload`].
     UsbHideLoaded = 38,
+    /// Bead `pico-link-l838.22.4`: C's persisted "Phone control" flag (`PL:S:14`),
+    /// pushed at boot only while Off (absent = On). Purely additive. See
+    /// [`PlPhoneControlPayload`].
+    PhoneControlLoaded = 39,
 }
 
 impl core::convert::TryFrom<u32> for PlEventTag {
@@ -3262,6 +3275,7 @@ impl core::convert::TryFrom<u32> for PlEventTag {
             36 => Ok(PlEventTag::UsbClassStatus),
             37 => Ok(PlEventTag::PhonesChanged),
             38 => Ok(PlEventTag::UsbHideLoaded),
+            39 => Ok(PlEventTag::PhoneControlLoaded),
             29 => Ok(PlEventTag::VoiceStateChanged),
             30 => Ok(PlEventTag::MicLevelChanged),
             31 => Ok(PlEventTag::StreamStatusChanged),
@@ -3412,6 +3426,8 @@ pub union PlEventPayload {
     pub audio_warnings: PlAudioWarningsPayload,
     /// See [`PlUsbHidePayload`].
     pub usb_hide: PlUsbHidePayload,
+    /// See [`PlPhoneControlPayload`].
+    pub phone_control: PlPhoneControlPayload,
     pub button_map: PlButtonMapPayload,
     /// See [`PlUsbClassPayload`].
     pub usb_class: PlUsbClassPayload,
@@ -3992,6 +4008,12 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             let payload = unsafe { event.payload.usb_hide };
             Event::UsbHideLoaded { on: payload.on }
         }
+        PlEventTag::PhoneControlLoaded => {
+            // SAFETY: `tag` says this union holds `phone_control`, a single `u8`,
+            // so any bit pattern is sound.
+            let payload = unsafe { event.payload.phone_control };
+            Event::PhoneControlLoaded { on: payload.on }
+        }
         PlEventTag::AudioWarningsLoaded => {
             // SAFETY: `tag` says this union holds `audio_warnings`, a single
             // `u8`, so any bit pattern is sound.
@@ -4270,6 +4292,9 @@ pub enum PlCommandTag {
     /// press on a headless board, the modal on a screen board). See
     /// [`PlPhoneConfirmPayload`]. Additive: no [`PL_COMMAND_ABI_VERSION`] bump.
     PhoneConfirm = 29,
+    /// Bead `pico-link-l838.22.4`: apply and persist "Phone control" (`PL:S:14`,
+    /// HOST_OP 31 or the Settings row). See [`PlPhoneControlPayload`]. Additive.
+    SetPhoneControl = 30,
 }
 
 /// [`PlCommand`]'s payload when `tag == PlCommandTag::Connect`.
@@ -4475,6 +4500,8 @@ pub union PlCommandPayload {
     pub audio_warnings: PlAudioWarningsPayload,
     /// See [`PlUsbHidePayload`].
     pub usb_hide: PlUsbHidePayload,
+    /// See [`PlPhoneControlPayload`].
+    pub phone_control: PlPhoneControlPayload,
     pub button_map: PlButtonMapPayload,
     /// See [`PlSavePresetPayload`]'s doc comment. Bead pico-link-ryw.5.
     pub save_preset: PlSavePresetPayload,
@@ -4678,6 +4705,11 @@ fn pl_command_from(command: Command) -> PlCommand {
             version: PL_COMMAND_ABI_VERSION,
             tag: PlCommandTag::PhoneConfirm,
             payload: PlCommandPayload { phone_confirm: PlPhoneConfirmPayload { gen, accept: u8::from(accept) } },
+        },
+        Command::SetPhoneControl { on } => PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::SetPhoneControl,
+            payload: PlCommandPayload { phone_control: PlPhoneControlPayload { on: u8::from(on) } },
         },
         Command::PhoneForget { slot } => PlCommand {
             version: PL_COMMAND_ABI_VERSION,
@@ -7245,10 +7277,10 @@ mod tests {
         let bogus_payload = PlEventPayload { link_state_changed: PlLinkStateChangedPayload { state: PlLinkState::Idle as u32 } };
         let bad_event = PlEvent {
             version: PL_EVENT_ABI_VERSION,
-            // One past the highest legal PlEventTag (UsbHideLoaded = 38).
+            // One past the highest legal PlEventTag (PhoneControlLoaded = 39).
             // Derived so adding a tag cannot silently make this "invalid"
             // value valid.
-            tag: PlEventTag::UsbHideLoaded as u32 + 1,
+            tag: PlEventTag::PhoneControlLoaded as u32 + 1,
             payload: bogus_payload,
         };
         unsafe {
@@ -7574,6 +7606,38 @@ mod tests {
             let command = pl_ui_poll_command(ui);
             assert_eq!(command.tag as u32, PlCommandTag::SetUsbHide as u32);
             assert_eq!(command.payload.usb_hide.on, 0);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn phone_control_load_and_set_cross_the_ffi() {
+        let ui = new_ui();
+        unsafe {
+            assert!((*ui).app.model().phone_control, "default On");
+            pl_ui_push_event(ui, PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::PhoneControlLoaded as u32,
+                payload: PlEventPayload { phone_control: PlPhoneControlPayload { on: 0 } },
+            });
+            assert!(!(*ui).app.model().phone_control);
+            assert!(pl_ui_poll_command(ui).tag as u32 == PlCommandTag::None as u32, "a boot load never saves");
+            // HOST_OP 31 needs phones reported (BLE built); report none -> UNKNOWN_OP.
+            let request = [1u8, 31, 1, 0, 1];
+            let mut out = [0u8; pico_link_core::app::MAX_OP_STATUS_LEN];
+            assert!(pl_ui_host_op(ui, request.as_ptr(), request.len(), out.as_mut_ptr(), out.len()) > 0);
+            assert_eq!(pl_ui_poll_command(ui).tag as u32, PlCommandTag::None as u32, "no BLE control: refused");
+            let mut phones: PlPhonesPayload = core::mem::zeroed();
+            phones.count = 0;
+            pl_ui_push_event(ui, PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::PhonesChanged as u32,
+                payload: PlEventPayload { phones },
+            });
+            assert!(pl_ui_host_op(ui, request.as_ptr(), request.len(), out.as_mut_ptr(), out.len()) > 0);
+            let command = pl_ui_poll_command(ui);
+            assert_eq!(command.tag as u32, PlCommandTag::SetPhoneControl as u32);
+            assert_eq!(command.payload.phone_control.on, 1);
             pl_ui_destroy(ui);
         }
     }
@@ -8087,12 +8151,13 @@ mod tests {
             PlEventTag::UsbClassStatus,
             PlEventTag::PhonesChanged,
             PlEventTag::UsbHideLoaded,
+            PlEventTag::PhoneControlLoaded,
         ];
         for tag in legal {
             assert!(PlEventTag::try_from(tag as u32).is_ok());
         }
         // One past the highest legal tag.
-        assert!(PlEventTag::try_from(39u32).is_err());
+        assert!(PlEventTag::try_from(40u32).is_err());
         assert!(PlEventTag::try_from(u32::MAX).is_err());
     }
 

@@ -1,10 +1,10 @@
 import { encodeHomeSnapshotForTest, emptyHomeSnapshot, TELEMETRY_PAGE_HOME } from "../proto/telemetry";
 import type { HomeSnapshot } from "../proto/telemetry";
 import { encodeDeviceInfoForTest, INFO_FEATURE_ESP_UPDATER, INFO_FEATURE_HEADLESS, INFO_FEATURE_HW_BUTTON, INFO_FEATURE_VOICE } from "../proto/info";
-import type { DeviceInfoInput, EspInfo, UsbClassInfo, UsbHideInfo } from "../proto/info";
+import type { DeviceInfoInput, EspInfo, PhoneControlInfo, UsbClassInfo, UsbHideInfo } from "../proto/info";
 import { decodePresetBlob, emptyLibrarySnapshot, encodeLibrarySnapshotForTest, encodePresetBlob } from "../proto/library";
 import type { LibraryDevice, LibraryEffect, LibrarySnapshot, Preset } from "../proto/library";
-import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, HOST_OP_SET_BRIGHTNESS, HOST_OP_SET_BUTTON_MAP, HOST_OP_SET_DEVICE_CODEC, HOST_OP_SET_CUSHION_POLICY, HOST_OP_SET_ABR_FLOOR, HOST_OP_SET_USB_CLASS, HOST_OP_SET_USB_HIDE, CUSHION_OPTIONS, ABR_FLOOR_OPTIONS, HOST_OP_SET_VOICE_MODE, OpError } from "../proto/ops";
+import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, HOST_OP_SET_BRIGHTNESS, HOST_OP_SET_BUTTON_MAP, HOST_OP_SET_DEVICE_CODEC, HOST_OP_SET_CUSHION_POLICY, HOST_OP_SET_ABR_FLOOR, HOST_OP_SET_USB_CLASS, HOST_OP_SET_USB_HIDE, HOST_OP_SET_PHONE_CONTROL, CUSHION_OPTIONS, ABR_FLOOR_OPTIONS, HOST_OP_SET_VOICE_MODE, OpError } from "../proto/ops";
 import type { OpStatus } from "../proto/ops";
 import { encodeRadioSnapshotForTest } from "../proto/radio";
 import type { ConnectFailureReason, ConnectOutcomeResult, RadioScanEntry, RadioSnapshot } from "../proto/radio";
@@ -61,6 +61,8 @@ export interface FakeTransportOptions {
    * and, like the firmware, presents the card again at once when it is turned Off while hidden.
    */
   usbHide?: UsbHideInfo;
+  /** Report GET_INFO v11's `phone_control` byte and take `SET_PHONE_CONTROL` (needs `enableLibrary`). Like the firmware, op 31 sets the saved flag and nothing else. */
+  phoneControl?: PhoneControlInfo;
   /** The GET_INFO v6 `usb_modes_supported` byte; omitted = a 61-byte reply (legacy: UAC1 + UAC2). */
   usbModesSupported?: number;
   /** Called for each accepted `SET_USB_CLASS`; tests drive `setUsbClassState` themselves. Replaces the in-place play. */
@@ -141,6 +143,7 @@ export class FakeTransport implements Transport {
   private readonly seededConnectedAddr: string | null;
   private usbClass: UsbClassInfo | null;
   private usbHide: UsbHideInfo | null;
+  private phoneControl: PhoneControlInfo | null;
 
   setSlowedForAudio(on: boolean): void {
     this.slowedForAudio?.set(on);
@@ -153,6 +156,7 @@ export class FakeTransport implements Transport {
     if (this.kind === "ble") this.slowedForAudio = createStore(options.slowedForAudio ?? false);
     this.usbClass = options.usbClass ?? null;
     this.usbHide = options.usbHide ?? null;
+    this.phoneControl = options.phoneControl ?? null;
     this.esp = options.esp;
     this.library = { cushionPolicy: 1, abrFloor: 1, ...(options.library ?? { ...emptyLibrarySnapshot(1), presetsReady: true }) };
     if (options.hwButton && !this.library.buttonMap) this.library = { ...this.library, buttonMap: DEFAULT_BUTTON_MAP };
@@ -304,6 +308,11 @@ export class FakeTransport implements Transport {
       base.usbHide = this.usbHide;
       base.v2 = { ...base.v2, opMask: (base.v2.opMask | (1 << HOST_OP_SET_USB_HIDE)) >>> 0 };
     }
+    if (this.phoneControl && base.v2) {
+      base.infoVer = Math.max(base.infoVer, 11);
+      base.phoneControl = this.phoneControl;
+      base.v2 = { ...base.v2, opMask: (base.v2.opMask | (1 << HOST_OP_SET_PHONE_CONTROL)) >>> 0 };
+    }
     if (this.options.headless) base.features = (base.features ?? 0) | INFO_FEATURE_HEADLESS;
     if (!this.options.hwButton || !base.v2) return base;
     return { ...base, features: (base.features ?? 0) | INFO_FEATURE_HW_BUTTON, v2: { ...base.v2, opMask: base.v2.opMask | (1 << HOST_OP_SET_BUTTON_MAP) } };
@@ -328,6 +337,11 @@ export class FakeTransport implements Transport {
   /** Test and demo seam: what GET_INFO reports for the hide setting from now on (for example `hidden` after the 30 s). */
   setUsbHideState(next: UsbHideInfo): void {
     this.usbHide = next;
+  }
+
+  /** Test and demo seam: what GET_INFO reports for Phone control from now on (for example `confirmPending`). */
+  setPhoneControlState(next: PhoneControlInfo): void {
+    this.phoneControl = next;
   }
 
   /** Test and demo seam: what GET_INFO reports for the USB class from now on. */
@@ -476,6 +490,19 @@ export class FakeTransport implements Transport {
           return;
         }
         this.usbHide = { enabled: req[4] === 1, hidden: req[4] === 1 && this.usbHide.hidden };
+        done();
+        return;
+      }
+      case HOST_OP_SET_PHONE_CONTROL: {
+        if (!this.phoneControl) {
+          rejected(OpError.UnknownOp);
+          return;
+        }
+        if (req.length < 5 || (req[4] !== 0 && req[4] !== 1)) {
+          rejected(OpError.InvalidRequest);
+          return;
+        }
+        this.phoneControl = { enabled: req[4] === 1, confirmPending: req[4] === 1 && this.phoneControl.confirmPending };
         done();
         return;
       }

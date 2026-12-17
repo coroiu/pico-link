@@ -495,7 +495,7 @@ impl App {
         let display_settings = Rc::new(RefCell::new(DisplaySettingsState::default()));
         let cushion_policy = Rc::new(RefCell::new(CushionPolicyState::default()));
         let abr_floor = Rc::new(RefCell::new(AbrFloorState::default()));
-        let model: ModelHandle = Rc::new(RefCell::new(BtModel::default()));
+        let model: ModelHandle = Rc::new(RefCell::new(BtModel { phone_control: true, ..BtModel::default() }));
         let presets = Rc::new(RefCell::new(PresetStore::new()));
         let editor_preset_id = Rc::new(RefCell::new(None));
         let editor_preview = Rc::new(RefCell::new(None));
@@ -777,6 +777,27 @@ impl App {
             model.usb_hide = on;
             model.usb_hide_save_pending = true;
         }
+        self.mark_model_changed();
+    }
+
+    /// Seeds "Phone control" from the boot load; never queues a command.
+    pub fn set_phone_control(&mut self, on: bool) {
+        self.model.borrow_mut().phone_control = on;
+        self.mark_model_changed();
+    }
+
+    /// A change from outside C's boot load (HOST_OP 31, restore, the Settings
+    /// row): set it and queue `Command::SetPhoneControl` (C persists and
+    /// applies). An unchanged value queues nothing.
+    pub(crate) fn request_phone_control(&mut self, on: bool) {
+        {
+            let mut model = self.model.borrow_mut();
+            if model.phone_control == on {
+                return;
+            }
+            model.phone_control = on;
+        }
+        self.commands.borrow_mut().push_back(Command::SetPhoneControl { on });
         self.mark_model_changed();
     }
 
@@ -1086,6 +1107,7 @@ impl App {
             brightness: self.screen_brightness(),
             audio_warnings: self.model.borrow().audio_warnings,
             usb_hide: self.model.borrow().usb_hide,
+            phone_control: self.model.borrow().phone_control,
             button_map: self.button_map(),
             usb_class: self.usb_class_committed,
             presets: &presets,

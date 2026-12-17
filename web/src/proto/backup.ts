@@ -11,7 +11,7 @@ import { BLOB_LEN, decodePresetBlob } from "./library";
 export const BACKUP_PROTO = 1;
 export const BACKUP_MAGIC = "PLBK";
 export const BACKUP_HEADER_LEN = 24;
-export const BACKUP_MAX_LEN = 1113;
+export const BACKUP_MAX_LEN = 1116;
 /** The restore mailbox cap (`RESTORE_BEGIN.total_len` 1..=4096). */
 export const RESTORE_MAX_TOTAL_LEN = 4096;
 
@@ -35,6 +35,7 @@ const KEY_BUTTON_MAP = 8;
 const KEY_USB_CLASS = 9;
 /** "Hide USB audio": one byte `1`, written only when On (bead pico-link-dag6.6). */
 const KEY_USB_HIDE = 10;
+const KEY_PHONE_CONTROL = 11;
 const DEVICE_NAME_CAP = 32;
 const EFFECT_REC_LEN = 2 + BLOB_LEN;
 const DEVICE_REC_LEN = 6 + 1 + DEVICE_NAME_CAP + 4 + 1 + 2 + 1;
@@ -112,6 +113,8 @@ export interface BackupImage {
   /** 1 when "Audio warnings" is On; null otherwise (absent means Off). */
   audioWarnings: number | null;
   usbHide: number | null;
+  /** 0 or 1 when the image carries key 11 ("Phone control", always written by current firmware); null for older images (leave unchanged). */
+  phoneControl: number | null;
   /** The committed USB audio class (1 or 2); null when the image has no key 9. */
   usbClass: number | null;
   effects: BackupEffect[];
@@ -152,6 +155,7 @@ export function decodeBackupImage(bytes: Uint8Array): BackupImage {
     brightness: null,
     audioWarnings: null,
     usbHide: null,
+    phoneControl: null,
     usbClass: null,
     effects: [],
     devices: [],
@@ -242,6 +246,10 @@ function decodeSettings(p: Uint8Array, img: BackupImage): void {
         if (value.length < 1) throw new BackupDecodeError("malformed", "empty usb_hide setting");
         img.usbHide = value[0]!;
         break;
+      case KEY_PHONE_CONTROL:
+        if (value.length < 1) throw new BackupDecodeError("malformed", "empty phone_control setting");
+        img.phoneControl = value[0]!;
+        break;
       case KEY_BUTTON_MAP:
         if (value.length < 3) throw new BackupDecodeError("malformed", "button map too short");
         break;
@@ -317,7 +325,7 @@ export interface BackupSummary {
   devices: { name: string; addr: string; effect: string | null; bondedOnSource: boolean }[];
   /** Which settings keys the image carries. Absent ones are left untouched on restore, except
    * `audioWarnings`: its key is written only when On, so absent restores as Off. */
-  settings: { display?: { mode: number; connectedMode: number; timeoutS: number }; cushion?: number; abrFloor?: number; npSettings?: number; brightness?: number; audioWarnings?: number; usbHide?: number; usbClass?: number };
+  settings: { display?: { mode: number; connectedMode: number; timeoutS: number }; cushion?: number; abrFloor?: number; npSettings?: number; brightness?: number; audioWarnings?: number; usbHide?: number; phoneControl?: number; usbClass?: number };
   skippedUnknown: number;
 }
 
@@ -332,6 +340,7 @@ export function summariseBackup(img: BackupImage): BackupSummary {
   if (img.brightness !== null) settings.brightness = img.brightness;
   if (img.audioWarnings !== null) settings.audioWarnings = img.audioWarnings;
   if (img.usbHide !== null) settings.usbHide = img.usbHide;
+  if (img.phoneControl !== null) settings.phoneControl = img.phoneControl;
   if (img.usbClass !== null) settings.usbClass = img.usbClass;
   return {
     board: img.sourceBoard,

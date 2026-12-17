@@ -159,6 +159,10 @@ pub enum Command {
     /// generation `gen` (`accept` false = decline and drop the phone). C ignores a
     /// stale generation.
     PhoneConfirm { gen: u8, accept: bool },
+    /// Bead `pico-link-l838.22.4`: apply and persist "Phone control" (`PL:S:14`).
+    /// Off declines a pending request, closes the window, stops advertising and
+    /// drops the phone link; bonds are kept.
+    SetPhoneControl { on: bool },
 }
 
 /// Why a connect attempt failed, as reported by C over
@@ -621,6 +625,9 @@ pub enum Event {
     /// C's persisted "Hide USB audio" flag (`1` = On) finished loading at boot
     /// (bead `pico-link-dag6.6`). Not pushed while Off.
     UsbHideLoaded { on: u8 },
+    /// C's persisted "Phone control" flag (`PL:S:14`, `1` = On) finished loading
+    /// at boot (bead `pico-link-l838.22.4`). Not pushed while absent (default On).
+    PhoneControlLoaded { on: u8 },
     /// C's persisted hardware-button map (`PL:S:11`) finished loading at boot:
     /// the action id of each gesture. An unknown id reads as "none".
     ButtonMapLoaded { single: u8, double: u8, hold: u8 },

@@ -84,6 +84,7 @@ pub(crate) struct ImportSettingsState {
     pub brightness: ScreenBrightness,
     pub audio_warnings: bool,
     pub usb_hide: bool,
+    pub phone_control: bool,
     pub button_map: ButtonMap,
     /// The committed USB audio class, `0` = unknown (bead `pico-link-53wk.3`).
     pub usb_class: u8,
@@ -131,6 +132,7 @@ pub(crate) struct ImportApplied {
     pub brightness: Option<ScreenBrightness>,
     pub audio_warnings: Option<bool>,
     pub usb_hide: Option<bool>,
+    pub phone_control: Option<bool>,
     pub button_map: Option<ButtonMap>,
     /// The class to request as a TRIAL once the rest of the restore has landed.
     pub usb_class: Option<u8>,
@@ -220,6 +222,7 @@ fn settings_changed(image: &BackupImage, s: &ImportSettingsState) -> u8 {
         image.brightness.is_some_and(|v| v != s.brightness),
         image.audio_warnings != s.audio_warnings,
         image.usb_hide != s.usb_hide,
+        image.phone_control.is_some_and(|v| v != s.phone_control),
         image.button_map.is_some_and(|v| v != s.button_map),
         image.usb_class.is_some_and(|v| v != s.usb_class),
     ];
@@ -362,6 +365,7 @@ pub(crate) fn apply_import(plan: &ImportPlan, settings: &ImportSettingsState, pr
         brightness: plan.image.brightness.filter(|v| *v != settings.brightness),
         audio_warnings: Some(plan.image.audio_warnings).filter(|v| *v != settings.audio_warnings),
         usb_hide: Some(plan.image.usb_hide).filter(|v| *v != settings.usb_hide),
+        phone_control: plan.image.phone_control.filter(|v| *v != settings.phone_control),
         button_map: plan.image.button_map.filter(|v| *v != settings.button_map),
         usb_class: plan.image.usb_class.filter(|v| *v != settings.usb_class),
         effect_writes,
@@ -399,13 +403,14 @@ mod tests {
             brightness: ScreenBrightness::P50,
             audio_warnings: false,
             usb_hide: false,
+            phone_control: true,
             button_map: ButtonMap::default(),
             usb_class: 0,
         }
     }
 
     fn settings_default() -> ImportSettingsState {
-        ImportSettingsState { display: DisplaySettings::default(), cushion: CushionPolicy::default(), abr_floor: AbrFloor::default(), np: np(true), brightness: ScreenBrightness::default(), audio_warnings: false, usb_hide: false, button_map: ButtonMap::default(), usb_class: 0 }
+        ImportSettingsState { display: DisplaySettings::default(), cushion: CushionPolicy::default(), abr_floor: AbrFloor::default(), np: np(true), brightness: ScreenBrightness::default(), audio_warnings: false, usb_hide: false, phone_control: true, button_map: ButtonMap::default(), usb_class: 0 }
     }
 
     fn image(presets: &PresetStore, paired: &[PairedDevice]) -> Vec<u8> {
@@ -419,6 +424,7 @@ mod tests {
             brightness: s.brightness,
             audio_warnings: s.audio_warnings,
             usb_hide: s.usb_hide,
+            phone_control: s.phone_control,
             button_map: s.button_map,
             usb_class: s.usb_class,
             presets,
@@ -565,6 +571,7 @@ mod tests {
             brightness: on_settings.brightness,
             audio_warnings: true,
             usb_hide: false,
+            phone_control: true,
             button_map: ButtonMap::default(),
             usb_class: 0,
             presets: &presets,
@@ -598,6 +605,7 @@ mod tests {
                 brightness: s.brightness,
                 audio_warnings: s.audio_warnings,
                 usb_hide: on,
+                phone_control: true,
                 button_map: ButtonMap::default(),
                 usb_class: 0,
                 presets: &presets,
@@ -621,6 +629,63 @@ mod tests {
         assert_eq!(decode_backup(&bad), Err(BackupError::InvalidSetting(KEY_USB_HIDE)));
     }
 
+    /// Bead `pico-link-l838.22.4`: "Phone control" is key 11, ALWAYS written (even
+    /// at the default On); an image without it leaves the setting unchanged; a
+    /// value other than 0 or 1 fails the decode.
+    #[test]
+    fn phone_control_round_trips_is_always_written_and_an_absent_key_changes_nothing() {
+        use super::super::backup::{decode_backup, BackupError, KEY_PHONE_CONTROL};
+        let (presets, paired) = source();
+        let s = settings_a();
+        let with_pc = |on| {
+            encode_backup(&BackupSource {
+                platform: None,
+                display: s.display,
+                cushion: s.cushion,
+                abr_floor: s.abr_floor,
+                np: s.np,
+                brightness: s.brightness,
+                audio_warnings: s.audio_warnings,
+                usb_hide: s.usb_hide,
+                phone_control: on,
+                button_map: s.button_map,
+                usb_class: 0,
+                presets: &presets,
+                paired: &paired,
+            })
+        };
+        assert_eq!(with_pc(true).len(), with_pc(false).len(), "written at either value");
+        assert_eq!(decode_backup(&with_pc(true)).unwrap().phone_control, Some(true));
+        assert_eq!(decode_backup(&with_pc(false)).unwrap().phone_control, Some(false));
+        for expected in [true, false] {
+            let dest_state = ImportSettingsState { phone_control: !expected, ..settings_a() };
+            let plan = plan_import(&with_pc(expected), &dest(dest_state, &presets, &paired)).unwrap();
+            assert_eq!(plan.settings_changed, 1);
+            let applied = apply_import(&plan, &dest_state, &mut PresetStore::new(), &[]).unwrap();
+            assert_eq!(applied.phone_control, Some(expected));
+        }
+        // An older image without key 11: the destination keeps its value.
+        let mut old = with_pc(false);
+        let at = old.windows(3).position(|w| w == [KEY_PHONE_CONTROL, 1, 0]).unwrap();
+        old[at] = 200;
+        old[8..12].fill(0);
+        let crc = super::super::backup::crc32(&old);
+        old[8..12].copy_from_slice(&crc.to_le_bytes());
+        assert_eq!(decode_backup(&old).unwrap().phone_control, None);
+        let dest_state = ImportSettingsState { phone_control: true, ..settings_a() };
+        let plan = plan_import(&old, &dest(dest_state, &presets, &paired)).unwrap();
+        assert_eq!(plan.settings_changed, 0);
+        assert_eq!(apply_import(&plan, &dest_state, &mut PresetStore::new(), &[]).unwrap().phone_control, None);
+        // A value other than 0 or 1.
+        let mut bad = with_pc(true);
+        let at = bad.windows(3).position(|w| w == [KEY_PHONE_CONTROL, 1, 1]).unwrap();
+        bad[at + 2] = 2;
+        bad[8..12].fill(0);
+        let crc = super::super::backup::crc32(&bad);
+        bad[8..12].copy_from_slice(&crc.to_le_bytes());
+        assert_eq!(decode_backup(&bad), Err(BackupError::InvalidSetting(KEY_PHONE_CONTROL)));
+    }
+
     /// The hardware-button map round-trips as key 8 and is always written (even
     /// at the default). An image without the key leaves the map unchanged, and
     /// an unknown action id fails the decode.
@@ -640,6 +705,7 @@ mod tests {
                 brightness: s.brightness,
                 audio_warnings: s.audio_warnings,
                 usb_hide: s.usb_hide,
+                phone_control: s.phone_control,
                 button_map: map,
                 usb_class: 0,
                 presets: &presets,

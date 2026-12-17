@@ -32,7 +32,9 @@
 //!
 //! | 30 | `SET_USB_HIDE` | `on` (`u8`: `0` or `1`). Hides the USB sound card while no headphones are connected (bead `pico-link-dag6.6`) |
 //!
-//! Ops 31 and up are reserved (op 28 and 29 are bead `pico-link-l838.4`).
+//! | 31 | `SET_PHONE_CONTROL` | `on` (`u8`: `0` or `1`). Turns phone control Off (no advertising, no phone link; bonds kept) or On (bead `pico-link-l838.22.4`). `UNKNOWN_OP` without BLE control. Allowed over BLE, where only Off can matter: a phone is connected only while it is On |
+//!
+//! Op 28 is `NOT_READY` while phone control is Off. Ops 32 and up are reserved (ops 28 and 29 are bead `pico-link-l838.4`).
 //!
 //! `SET_VOICE_MODE` (`pico-link-1q4u.14`): `NOT_CONNECTED` when no headset
 //! offers voice, `DEVICE_BUSY` against a switch already in progress. It sets
@@ -214,6 +216,10 @@ pub(crate) enum HostOpCode {
     /// Allowed over BLE: it never reboots and turning it Off brings the card back
     /// at once, so a phone can always undo it.
     SetUsbHide = 30,
+    /// "Phone control" (bead `pico-link-l838.22.4`): body `on` (`u8`, `0` or `1`).
+    /// Allowed over BLE; a phone can only ever turn it Off in practice, because
+    /// no phone is connected while it is Off.
+    SetPhoneControl = 31,
 }
 
 impl App {
@@ -262,6 +268,7 @@ impl HostOpCode {
             28 => Some(Self::PhoneAllow),
             29 => Some(Self::PhoneForget),
             30 => Some(Self::SetUsbHide),
+            31 => Some(Self::SetPhoneControl),
             _ => None,
         }
     }
@@ -550,7 +557,7 @@ impl App {
 
         // Design sec 5.3: while a restore apply waits for its echoes, other
         // store-mutating ops are refused.
-        if self.restore_applying() && matches!(op, HostOpCode::SaveEffect | HostOpCode::DeleteEffect | HostOpCode::Assign | HostOpCode::Forget | HostOpCode::SetDeviceQuality | HostOpCode::SetDeviceCodec | HostOpCode::SetBrightness | HostOpCode::SetButtonMap | HostOpCode::SetCushionPolicy | HostOpCode::SetAbrFloor | HostOpCode::SetUsbClass | HostOpCode::SetUsbHide) {
+        if self.restore_applying() && matches!(op, HostOpCode::SaveEffect | HostOpCode::DeleteEffect | HostOpCode::Assign | HostOpCode::Forget | HostOpCode::SetDeviceQuality | HostOpCode::SetDeviceCodec | HostOpCode::SetBrightness | HostOpCode::SetButtonMap | HostOpCode::SetCushionPolicy | HostOpCode::SetAbrFloor | HostOpCode::SetUsbClass | HostOpCode::SetUsbHide | HostOpCode::SetPhoneControl) {
             return HostOpStatus::rejected(seq, op_byte, OpError::DeviceBusy);
         }
 
@@ -585,6 +592,7 @@ impl App {
             HostOpCode::PhoneAllow => self.host_op_phone_allow(seq, op_byte),
             HostOpCode::PhoneForget => self.host_op_phone_forget(seq, op_byte, body),
             HostOpCode::SetUsbHide => self.host_op_set_usb_hide(seq, op_byte, body),
+            HostOpCode::SetPhoneControl => self.host_op_set_phone_control(seq, op_byte, body),
         }
     }
 
@@ -794,10 +802,16 @@ impl App {
     /// `UNKNOWN_OP` while C has never reported phones (no BLE control in this
     /// build): the op mask does not offer it either.
     fn host_op_phone_allow(&mut self, seq: u8, op: u8) -> HostOpStatus {
-        let full = match self.model.borrow().phones.as_ref() {
-            None => return HostOpStatus::rejected(seq, op, OpError::UnknownOp),
-            Some(p) => p.full(),
+        let (full, on) = {
+            let model = self.model.borrow();
+            match model.phones.as_ref() {
+                None => return HostOpStatus::rejected(seq, op, OpError::UnknownOp),
+                Some(p) => (p.full(), model.phone_control),
+            }
         };
+        if !on {
+            return HostOpStatus::rejected(seq, op, OpError::NotReady);
+        }
         if full {
             return HostOpStatus::rejected(seq, op, OpError::StoreFull);
         }
@@ -841,6 +855,21 @@ impl App {
             _ => return HostOpStatus::rejected(seq, op, OpError::InvalidRequest),
         };
         self.request_usb_hide(on);
+        HostOpStatus::done(seq, op)
+    }
+
+    /// Reject, never default. `UNKNOWN_OP` while C has never reported phones (no
+    /// BLE control in this build). An unchanged value queues nothing.
+    fn host_op_set_phone_control(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
+        let on = match body.first() {
+            Some(0) => false,
+            Some(1) => true,
+            _ => return HostOpStatus::rejected(seq, op, OpError::InvalidRequest),
+        };
+        if self.model.borrow().phones.is_none() {
+            return HostOpStatus::rejected(seq, op, OpError::UnknownOp);
+        }
+        self.request_phone_control(on);
         HostOpStatus::done(seq, op)
     }
 

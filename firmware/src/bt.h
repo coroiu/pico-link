@@ -397,6 +397,8 @@ bool pl_bt_enqueue_brightness_write(void);
 bool pl_bt_enqueue_audio_warnings_write(void);
 // Bead pico-link-dag6.6: the same for the hide-USB-audio write.
 bool pl_bt_enqueue_usb_hide_write(void);
+// Bead pico-link-l838.22.4: the same for the PL:S:14 phone-control write.
+bool pl_bt_enqueue_phone_control_write(void);
 // Bead pico-link-g40i.4: the same for the button-map write.
 bool pl_bt_enqueue_button_map_write(void);
 // Bead pico-link-53wk.2: the same for the PL:S:12 USB-class write.

@@ -165,6 +165,7 @@ impl App {
             brightness: self.screen_brightness(),
             audio_warnings: self.model.borrow().audio_warnings,
             usb_hide: self.model.borrow().usb_hide,
+            phone_control: self.model.borrow().phone_control,
             button_map: self.button_map(),
             usb_class: self.usb_class_committed,
         }

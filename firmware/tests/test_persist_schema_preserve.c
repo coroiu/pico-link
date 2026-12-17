@@ -108,6 +108,7 @@ bool pl_bt_enqueue_abr_floor_write(void) { return true; }
 bool pl_bt_enqueue_brightness_write(void) { return true; }
 bool pl_bt_enqueue_audio_warnings_write(void) { return true; }
 bool pl_bt_enqueue_usb_hide_write(void) { return true; }
+bool pl_bt_enqueue_phone_control_write(void) { return true; }
 bool pl_bt_enqueue_usb_class_write(void) { return true; }
 bool pl_bt_enqueue_button_map_write(void) { return true; }
 bool pl_bt_enqueue_cushion_policy_write(void) { return true; }
@@ -343,6 +344,55 @@ static void usb_hide_bad_record_reads_off_and_is_kept(void) {
         uint8_t on = 9;
         assert(!pl_persist_boot_usb_hide(&on) && on == 0);
         assert_tag_is(TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_USB_HIDE), bad, 4);
+    }
+}
+
+// pico-link-l838.22.4: PL:S:14 "Phone control". Absent = On (and boot_ reports nothing
+// to tell core); Off survives a reboot and is reported; On again leaves a record that
+// reads back On; a record failing its CRC or version reads On and is kept untouched.
+static void phone_control_survives_reboot_and_defaults_on(void) {
+    pl_persist_init();
+    uint8_t on = 9;
+    assert(!pl_persist_boot_phone_control(&on) && on == 1);
+    assert(!fake_find(TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_PHONE_CONTROL)));
+    pl_persist_request_phone_control(1);
+    pl_persist_execute_pending_phone_control_write();
+    assert(!fake_find(TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_PHONE_CONTROL)) && "writing the default costs no flash write");
+
+    pl_persist_request_phone_control(0);
+    pl_persist_execute_pending_phone_control_write();
+    assert(fake_find(TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_PHONE_CONTROL)));
+    s_phone_control = 1; // reboot: drop RAM, keep flash
+    pl_persist_init();
+    on = 9;
+    assert(pl_persist_boot_phone_control(&on) && on == 0);
+
+    pl_persist_request_phone_control(1);
+    pl_persist_execute_pending_phone_control_write();
+    s_phone_control = 0;
+    pl_persist_init();
+    on = 9;
+    assert(!pl_persist_boot_phone_control(&on) && on == 1);
+}
+
+static void phone_control_bad_record_reads_on_and_is_kept(void) {
+    pl_persist_init();
+    pl_persist_request_phone_control(0);
+    pl_persist_execute_pending_phone_control_write();
+    fake_tag_t *t = fake_find(TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_PHONE_CONTROL));
+    assert(t && t->len == 4);
+    uint8_t good[4];
+    memcpy(good, t->data, 4);
+    for (int field = 0; field < 2; field++) { // 0: version byte, 1: CRC
+        uint8_t bad[4];
+        memcpy(bad, good, 4);
+        bad[field == 0 ? 0 : 2] ^= 0x40;
+        fake_store(NULL, TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_PHONE_CONTROL), bad, 4);
+        s_phone_control = 0;
+        pl_persist_init();
+        uint8_t on = 9;
+        assert(!pl_persist_boot_phone_control(&on) && on == 1);
+        assert_tag_is(TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_PHONE_CONTROL), bad, 4);
     }
 }
 
@@ -803,6 +853,8 @@ int main(void) {
     run("now playing settings survive reboot", np_settings_survive_reboot);
     run("usb hide survives reboot and defaults off", usb_hide_survives_reboot_and_defaults_off);
     run("usb hide: a bad record reads off and is kept", usb_hide_bad_record_reads_off_and_is_kept);
+    run("phone control survives reboot and defaults on", phone_control_survives_reboot_and_defaults_on);
+    run("phone control: a bad record reads on and is kept", phone_control_bad_record_reads_on_and_is_kept);
     run("codec_choice_survives_reboot", codec_choice_survives_reboot);
     run("noted_codecs_held_per_device", noted_codecs_held_per_device);
     run("forget_clears_noted_codecs", forget_clears_noted_codecs);

@@ -227,6 +227,7 @@ typedef struct __attribute__((packed)) {
 #define PL_PERSIST_BRIGHTNESS_VERSION 1u
 #define PL_PERSIST_AUDIO_WARNINGS_VERSION 1u
 #define PL_PERSIST_USB_HIDE_VERSION 1u
+#define PL_PERSIST_PHONE_CONTROL_VERSION 1u
 #define PL_PERSIST_BUTTON_MAP_VERSION 1u
 #define PL_PERSIST_USB_CLASS_VERSION 1u
 
@@ -685,6 +686,10 @@ static bool s_usb_hide_pending;
 static uint8_t s_usb_hide_pending_on;
 static volatile bool s_usb_hide_write_enqueued;
 static uint8_t s_usb_hide; // 0 = Off or no PL:S:13 record
+static bool s_phone_control_pending;
+static uint8_t s_phone_control_pending_on;
+static volatile bool s_phone_control_write_enqueued;
+static uint8_t s_phone_control = 1; // 1 = On (default, no PL:S:14 record)
 
 // Bead pico-link-g40i.4: PL:S:11. The whole record, [version, single, double,
 // hold]; version 0 = no record.
@@ -1107,6 +1112,15 @@ void pl_persist_init(void) {
         uint8_t on;
         if (pl_persist_load_u8_setting(PL_PERSIST_INDEX_USB_HIDE, PL_PERSIST_USB_HIDE_VERSION, "usb hide", &on)) {
             s_usb_hide = on == 1 ? 1 : 0;
+        }
+    }
+
+    // --- Bead pico-link-l838.22.4: load PL:S:14 (phone control). Absent or unreadable = On. ---
+    {
+        uint8_t on;
+        s_phone_control = 1;
+        if (pl_persist_load_u8_setting(PL_PERSIST_INDEX_PHONE_CONTROL, PL_PERSIST_PHONE_CONTROL_VERSION, "phone control", &on)) {
+            s_phone_control = on == 0 ? 0 : 1;
         }
     }
 
@@ -2230,6 +2244,13 @@ void pl_persist_service(void) {
             s_usb_hide_write_enqueued = false;
         }
     }
+    if (s_phone_control_pending && !s_phone_control_write_enqueued) {
+        // Bead pico-link-l838.22.4: user-initiated, same as the block above.
+        s_phone_control_write_enqueued = true;
+        if (!pl_bt_enqueue_phone_control_write()) {
+            s_phone_control_write_enqueued = false;
+        }
+    }
     if (s_uc_dirty && !s_uc_write_enqueued) {
         // Bead pico-link-53wk.2: a class commit or a switch request -- user
         // initiated, no streaming gate, same as the blocks around it.
@@ -2952,6 +2973,40 @@ void pl_persist_execute_pending_usb_hide_write(void) {
         pl_log("persist: wrote usb hide=%u\r\n", (unsigned)on);
     }
     s_usb_hide_write_enqueued = false;
+}
+
+// Bead pico-link-l838.22.4. See persist.h's doc comment.
+bool pl_persist_boot_phone_control(uint8_t *on) {
+    *on = s_phone_control;
+    return s_phone_control == 0;
+}
+
+void pl_persist_request_phone_control(uint8_t on) {
+    uint32_t irq_state = save_and_disable_interrupts();
+    s_phone_control_pending_on = on ? 1 : 0;
+    s_phone_control_pending = true;
+    restore_interrupts(irq_state);
+}
+
+void pl_persist_execute_pending_phone_control_write(void) {
+    if (!s_phone_control_pending) {
+        s_phone_control_write_enqueued = false;
+        return;
+    }
+
+    uint8_t on;
+    uint32_t irq_state = save_and_disable_interrupts();
+    on = s_phone_control_pending_on;
+    s_phone_control_pending = false;
+    restore_interrupts(irq_state);
+
+    // Toggling back to the stored value costs no flash write.
+    if (on != s_phone_control) {
+        pl_persist_store_u8_setting(PL_PERSIST_INDEX_PHONE_CONTROL, PL_PERSIST_PHONE_CONTROL_VERSION, on);
+        s_phone_control = on;
+        pl_log("persist: wrote phone control=%u\r\n", (unsigned)on);
+    }
+    s_phone_control_write_enqueued = false;
 }
 
 // Bead pico-link-24wp.23. See persist.h's doc comment.
