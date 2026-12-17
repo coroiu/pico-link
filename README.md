@@ -83,9 +83,10 @@ see and manage these things in the web companion instead.
   bar on (Settings > Now playing).
 - **Screensaver**: black, dim or an animated aurora.
 - **Phone control over Bluetooth.** Open the web companion in Chrome on Android
-  and control the dongle without a cable. Tap Pair on the phone, then press the
-  dongle's button within 15 seconds (Pico 2 W), or choose Allow on the screen
-  (Pimoroni board). To stop Bluetooth to phones, turn **Phone control** off in
+  and control the dongle without a cable. Pair the phone in Android's Pair
+  prompt. The dongle gives it access after you press the dongle's button
+  (Pico 2 W) or choose Allow on the screen (Pimoroni board), within 30 seconds.
+  The dongle keeps up to 4 phones. To stop Bluetooth to phones, turn **Phone control** off in
   Settings, or on the web Dongle page over USB. It doesn't work on the custom
   board yet. Over Bluetooth the page updates about every 1-2 seconds and has no
   level meter.
@@ -193,6 +194,7 @@ The onboard LED is the only status on the board:
 | On, with a short blink every 2 s | Connected |
 | On | Audio is playing |
 | Fast blinking | Pairing from the button |
+| Very fast blinking | A phone is asking for access |
 | On, with two short blinks every 2 s | Voice mode |
 
 After a button press the light flickers to confirm, or flashes three times
@@ -317,7 +319,8 @@ what it is doing. There is no Windows or Linux version.
 ## Status
 
 Built and used on macOS. Windows and Linux hosts are not tested yet. 96 kHz audio and
-Hide USB audio have only been tried on macOS. This is a
+Hide USB audio have only been tried on macOS. Phone pairing has been tried on the Pico 2 W
+with one Android phone; the Allow screens on the Pimoroni board have not been checked on hardware. This is a
 hobby project that moves quickly; the
 [releases page](https://github.com/coroiu/pico-link/releases) says what each
 version has and has not been tested for.

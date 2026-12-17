@@ -15,8 +15,16 @@ embeds this file in the release manifest.
 - Phone control, a new setting, on by default. Turning it off stops Bluetooth to phones. Paired phones stay paired.
 - Turn Phone control on or off in Settings on a board with a screen, or on the web Dongle page over USB. A phone can only turn it off.
 - The web Dongle page has a Phones card that lists paired phones. Forget and Forget all phones remove them.
+- A phone pairs over Bluetooth first. Android shows its own Pair prompt, with no code to compare.
+- The dongle gives the phone access only after you press the dongle's button (Pico 2 W) or choose Allow on its screen (Pimoroni Pico Plus 2 W).
+- The dongle waits 30 seconds for that. The phone can ask again from the web page.
+- A paired phone that hasn't been given access can only ask. It's disconnected after a minute without asking.
+- The Pico 2 W light blinks very fast while a phone is asking.
+- The web page shows a dialog that says what is happening at each step.
+- The dongle keeps up to 4 phones. A fifth is refused until one is forgotten.
+- Phones paired on 0.19.0 keep their access.
 - The Phones card has an Allow the next phone button. For 60 seconds, the next phone that pairs gets access without a button press.
-- After two failed pairing requests, the dongle stops taking new phones for a minute. The wait grows with each further failure, up to 10 minutes.
+- After three missed asks, the dongle stops taking asks for 60 seconds. The wait doubles with each further miss, up to 10 minutes.
 - Phone control doesn't work on the custom board yet.
 - A new 96 kHz audio setting works with Standard and Compatible. It is off by default.
 - With 96 kHz audio on, the dongle offers 96 kHz as well as 48 kHz. The computer picks which one to use.
@@ -24,10 +32,10 @@ embeds this file in the release manifest.
 - Turning 96 kHz audio on or off restarts the dongle.
 - 96 kHz audio turns off again after two failed tries, or two crashes soon after starting.
 - 96 kHz audio is tested on macOS only.
+- Phone pairing is tested on the Pico 2 W with one Android phone. The Allow screens on the Pimoroni Pico Plus 2 W aren't tested on hardware in this version.
 
 ### Changed
-- Pairing a phone now starts on the phone. On a board without a screen, such as the Pico 2 W, tap Pair on the phone, then press the dongle's button within 15 seconds.
-- On the Pimoroni Pico Plus 2 W, choose Allow on the screen instead.
+- Pairing a phone now starts on the phone, and access needs a press of the dongle's button or Allow on its screen.
 - Pressing the button twice no longer starts phone pairing. Start pairing on the phone instead.
 - New button defaults: single press Voice mode, double press Play / pause, hold Pair new headphones.
 - Boards where you changed the buttons keep their settings.
