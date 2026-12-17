@@ -56,7 +56,7 @@ interface SettingsTabProps {
   /** This page is on a Bluetooth link (the Phones card can only turn Phone control off, and that ends the link). */
   viaBle?: boolean;
   /** Called when this phone turned Phone control off: the link is about to end. */
-  onPhoneControlOff?: () => void;
+  onPhoneControlOff?: (headless: boolean) => void;
   /** A .uf2 chosen in Advanced: handed to the wizard, which opens on it. */
   onFile?: (file: File) => void;
 }

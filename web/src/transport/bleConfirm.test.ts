@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BleNeedsAllowError, BleSecurityError, BleTransport, CONFIRM_RETRY_COUNT, CONFIRM_RETRY_DELAY_MS } from "./ble";
-import { HELLO_STATE_CONFIRM_OK, HELLO_STATE_HEADLESS, HELLO_STATE_WINDOW_OPEN, HELLO_STATE_SLOTS_FULL, HELLO_STATE_BONDED } from "./bleFrame";
+import { HELLO_STATE_CONFIRM_OK, HELLO_STATE_HEADLESS, HELLO_STATE_WINDOW_OPEN, HELLO_STATE_SLOTS_FULL, HELLO_STATE_BONDED, HELLO_STATE_PHONE_INITIATED } from "./bleFrame";
 import { FakeGatt, helloBytes } from "./fakeGatt";
 import type { FakeGattOptions } from "./fakeGatt";
 
@@ -75,11 +75,17 @@ describe("phone-initiated pairing (hello bit 4)", () => {
     expect(sleeps.every((ms) => ms === 1000)).toBe(true);
   });
 
-  it("cooldown or old firmware: not bonded, no confirm, no window -> closed (the hello cannot tell the two apart)", async () => {
-    const { transport } = setup(0);
+  it("cooldown: bit 7 set, confirm_ok clear, not bonded, no window", async () => {
+    const { transport } = setup(HELLO_STATE_PHONE_INITIATED);
     const err = await transport.open().catch((e: unknown) => e);
     expect(err).toBeInstanceOf(BleNeedsAllowError);
-    expect((err as BleNeedsAllowError).reason).toBe("closed");
+    expect((err as BleNeedsAllowError).reason).toBe("cooldown");
+  });
+
+  it("old firmware: bit 7 clear, nothing offered -> oldFirmware", async () => {
+    const { transport } = setup(0);
+    const err = await transport.open().catch((e: unknown) => e);
+    expect((err as BleNeedsAllowError).reason).toBe("oldFirmware");
   });
 
   it("slots full: reason full, even when nothing else is offered", async () => {

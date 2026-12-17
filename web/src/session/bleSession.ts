@@ -11,13 +11,13 @@ import { BleConnectTimeoutError, BleIncompatibleError, BleNeedsAllowError, BleSe
 /** Why the last Bluetooth connect attempt did not reach a ready session; null when there is nothing to report. */
 export type BleIssue =
   /** No bond and the dongle is not letting new phones in: the user presses the button. */
-  | { kind: "needsAllow"; reason: "closed" | "full" }
+  | { kind: "needsAllow"; reason: "cooldown" | "oldFirmware" | "full" }
   /** The OS pairing did not complete. */
   | { kind: "security" }
   /** The page waited for the confirm on the dongle and the dongle did not let this phone in (declined, ignored, timed out or cancelled: the page cannot tell which). */
   | { kind: "declined"; headless: boolean }
   /** This phone switched Phone control off over Bluetooth, so the link is gone. */
-  | { kind: "phoneControlOff" }
+  | { kind: "phoneControlOff"; headless: boolean }
   | { kind: "incompatible" }
   | { kind: "failed" };
 

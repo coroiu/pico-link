@@ -46,14 +46,14 @@ export function isWebBluetoothSupported(): boolean {
 }
 
 /**
- * The dongle is not accepting this phone: no bond, the dongle is not offering a confirm and its "Let the next phone in" window is
- * closed, or the slots are full. `closed` covers two causes the hello cannot tell apart: the dongle's cooldown after repeated
- * unanswered requests, and firmware from before phone-initiated pairing.
+ * The dongle is not accepting this phone: no bond, no confirm offered, its "Let the next phone in" window closed, or the slots full.
+ * `cooldown`: firmware with phone-initiated pairing (hello bit 7) that has paused new phones after repeated unanswered requests.
+ * `oldFirmware`: no bit 7, so the firmware cannot pair from a phone at all.
  */
 export class BleNeedsAllowError extends TransportError {
-  readonly reason: "closed" | "full";
-  constructor(reason: "closed" | "full") {
-    super(reason === "closed" ? "the dongle is not accepting new phones" : "the dongle has no free phone slots");
+  readonly reason: "cooldown" | "oldFirmware" | "full";
+  constructor(reason: "cooldown" | "oldFirmware" | "full") {
+    super(reason === "full" ? "the dongle has no free phone slots" : "the dongle is not accepting new phones");
     this.reason = reason;
   }
 }
@@ -186,7 +186,7 @@ export class BleTransport implements Transport {
       // `hello` is the only unauthenticated attribute: it says whether pairing is possible before the OS prompt.
       const first = await this.readHello();
       if (!first.bonded && !first.windowOpen && !first.confirmOk && !this.opts.knownBonded) {
-        throw new BleNeedsAllowError(first.slotsFull ? "full" : "closed");
+        throw new BleNeedsAllowError(first.slotsFull ? "full" : first.phoneInitiated ? "cooldown" : "oldFirmware");
       }
 
       // The first access to an encrypted attribute makes the OS pair; it fails while the prompt is up. A new phone on

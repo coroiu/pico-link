@@ -23,8 +23,11 @@ describe("the Bluetooth connect screen for phone-initiated pairing (?bleGate= de
   it.each([
     ["declined", "The dongle didn't let this phone in. Try again, and press the dongle's button within 15 seconds."],
     ["declinedScreen", "The dongle didn't let this phone in. Try again, and choose Allow within 15 seconds."],
-    ["closed", "The dongle isn't taking new phones right now. Wait at least a minute, then try again."],
-    ["off", "Phone control is off. This phone has disconnected."],
+    ["closed", "The dongle isn't taking new phones right now. Wait a minute or more, then try again."],
+    ["oldfw", "This dongle's firmware is too old to pair from a phone. Update it over USB."],
+    ["full", "The dongle already has 4 phones paired. Forget one first."],
+    ["off", "Phone control is off, so this phone disconnected. Turn it on from a computer over USB."],
+    ["offScreen", "Phone control is off, so this phone disconnected. Turn it on in the dongle's Settings or from a computer over USB."],
   ])("outcome note (%s)", async (gate, text) => {
     at(`nosession=1&nousb=1&bleGate=${gate}`);
     render(<CompanionApp />);

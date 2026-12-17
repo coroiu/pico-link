@@ -150,11 +150,11 @@ describe("BleTransport", () => {
     expect(gatt.connected).toBe(false);
   });
 
-  it("refuses up front when not bonded and the allow window is closed", async () => {
+  it("refuses up front when not bonded and the window is closed (no bit 7: old firmware)", async () => {
     const { transport } = setup({}, helloBytes({ maxFrag: 244, state: 0 }));
     const err = await transport.open().catch((e: unknown) => e);
     expect(err).toBeInstanceOf(BleNeedsAllowError);
-    expect((err as BleNeedsAllowError).reason).toBe("closed");
+    expect((err as BleNeedsAllowError).reason).toBe("oldFirmware");
   });
 
   it("reports full slots distinctly", async () => {

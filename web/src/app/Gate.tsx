@@ -43,14 +43,12 @@ interface GateProps {
 export function bleIssueNote(issue: BleIssue): string {
   switch (issue.kind) {
     case "needsAllow":
-      return issue.reason === "full"
-        ? "This dongle already has all its phone places in use. Remove a phone over USB or from a phone that is already paired."
-        : // The hello cannot tell the dongle's cooldown from firmware that predates pairing from a phone, so one note names both.
-          "The dongle isn't taking new phones right now. Wait at least a minute, then try again. If that doesn't help, its firmware may be too old to pair from a phone. Update it over USB.";
+      if (issue.reason === "full") return "The dongle already has 4 phones paired. Forget one first.";
+      return issue.reason === "cooldown" ? "The dongle isn't taking new phones right now. Wait a minute or more, then try again." : "This dongle's firmware is too old to pair from a phone. Update it over USB.";
     case "declined":
       return issue.headless ? "The dongle didn't let this phone in. Try again, and press the dongle's button within 15 seconds." : "The dongle didn't let this phone in. Try again, and choose Allow within 15 seconds.";
     case "phoneControlOff":
-      return "Phone control is off. This phone has disconnected.";
+      return issue.headless ? "Phone control is off, so this phone disconnected. Turn it on from a computer over USB." : "Phone control is off, so this phone disconnected. Turn it on in the dongle's Settings or from a computer over USB.";
     case "security":
       return "Pairing with the dongle did not finish. Try again and accept the pairing request if one appears.";
     case "incompatible":

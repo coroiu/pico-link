@@ -46,6 +46,8 @@ export const HELLO_STATE_CONFIRM_OK = 0x10;
 export const HELLO_STATE_CONFIRM_PENDING = 0x20;
 /** Firmware `PL_BLE_HELLO_HEADLESS`: the confirm is a button press (else a choice on the screen). */
 export const HELLO_STATE_HEADLESS = 0x40;
+/** Firmware `PL_BLE_HELLO_PHONE_INITIATED`: always set by firmware with phone-initiated pairing, so a clear `confirmOk` there means cooldown. */
+export const HELLO_STATE_PHONE_INITIATED = 0x80;
 
 export interface Hello {
   proto: number;
@@ -65,6 +67,8 @@ export interface Hello {
   confirmPending: boolean;
   /** The dongle has no screen: the confirm is a press of its button. */
   headless: boolean;
+  /** The firmware knows phone-initiated pairing (hello bit 7). Clear: older firmware. */
+  phoneInitiated: boolean;
   /** Connection interval in ms, 0 when the firmware does not know. */
   intervalMs: number;
   latency: number;
@@ -84,6 +88,7 @@ export function decodeHello(view: DataView): Hello | null {
     confirmOk: (state & HELLO_STATE_CONFIRM_OK) !== 0,
     confirmPending: (state & HELLO_STATE_CONFIRM_PENDING) !== 0,
     headless: (state & HELLO_STATE_HEADLESS) !== 0,
+    phoneInitiated: (state & HELLO_STATE_PHONE_INITIATED) !== 0,
     intervalMs: view.getUint16(4, true) * 1.25,
     latency: view.getUint8(6),
   };

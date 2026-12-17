@@ -297,6 +297,7 @@ static inline bool pl_ble_tx_expired(const pl_ble_tx_t *tx, uint64_t now_us) {
 #define PL_BLE_HELLO_CONFIRM_OK (1u << 4)      // a new phone can pair now with a confirm on the dongle
 #define PL_BLE_HELLO_CONFIRM_PENDING (1u << 5) // this link is waiting for the confirm
 #define PL_BLE_HELLO_HEADLESS (1u << 6)        // the confirm is "press the button" (else the screen)
+#define PL_BLE_HELLO_PHONE_INITIATED (1u << 7) // firmware with phone-initiated pairing: always set, so a clear confirm_ok means cooldown, not old firmware
 
 static inline uint16_t pl_ble_max_frag(uint16_t att_mtu) {
     if (att_mtu < 23) {

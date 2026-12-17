@@ -7,9 +7,9 @@ afterEach(cleanup);
 describe("Gate over Bluetooth", () => {
   it("a phone browser sees only the Bluetooth button, and the issue note", () => {
     const onBle = vi.fn();
-    render(<Gate screen={{ kind: "connect", note: "" }} onConnect={() => {}} onInstall={() => {}} onConnectBle={onBle} usbSupported={false} bleIssue={{ kind: "needsAllow", reason: "closed" }} />);
+    render(<Gate screen={{ kind: "connect", note: "" }} onConnect={() => {}} onInstall={() => {}} onConnectBle={onBle} usbSupported={false} bleIssue={{ kind: "needsAllow", reason: "cooldown" }} />);
     expect(screen.queryByTestId("connect-button")).toBeNull();
-    expect(screen.getByTestId("ble-issue")).toHaveTextContent("The dongle isn't taking new phones right now");
+    expect(screen.getByTestId("ble-issue")).toHaveTextContent("The dongle isn't taking new phones right now. Wait a minute or more, then try again.");
     fireEvent.click(screen.getByTestId("connect-ble-button"));
     expect(onBle).toHaveBeenCalledOnce();
   });
@@ -28,11 +28,13 @@ describe("Gate over Bluetooth", () => {
 
 describe("bleIssueNote copy", () => {
   it("says what to do, without blame", () => {
-    expect(bleIssueNote({ kind: "needsAllow", reason: "closed" })).toBe("The dongle isn't taking new phones right now. Wait at least a minute, then try again. If that doesn't help, its firmware may be too old to pair from a phone. Update it over USB.");
+    expect(bleIssueNote({ kind: "needsAllow", reason: "cooldown" })).toBe("The dongle isn't taking new phones right now. Wait a minute or more, then try again.");
+    expect(bleIssueNote({ kind: "needsAllow", reason: "oldFirmware" })).toBe("This dongle's firmware is too old to pair from a phone. Update it over USB.");
     expect(bleIssueNote({ kind: "declined", headless: true })).toBe("The dongle didn't let this phone in. Try again, and press the dongle's button within 15 seconds.");
     expect(bleIssueNote({ kind: "declined", headless: false })).toBe("The dongle didn't let this phone in. Try again, and choose Allow within 15 seconds.");
-    expect(bleIssueNote({ kind: "phoneControlOff" })).toBe("Phone control is off. This phone has disconnected.");
-    expect(bleIssueNote({ kind: "needsAllow", reason: "full" })).toBe("This dongle already has all its phone places in use. Remove a phone over USB or from a phone that is already paired.");
+    expect(bleIssueNote({ kind: "phoneControlOff", headless: true })).toBe("Phone control is off, so this phone disconnected. Turn it on from a computer over USB.");
+    expect(bleIssueNote({ kind: "phoneControlOff", headless: false })).toBe("Phone control is off, so this phone disconnected. Turn it on in the dongle's Settings or from a computer over USB.");
+    expect(bleIssueNote({ kind: "needsAllow", reason: "full" })).toBe("The dongle already has 4 phones paired. Forget one first.");
     expect(bleIssueNote({ kind: "security" })).toBe("Pairing with the dongle did not finish. Try again and accept the pairing request if one appears.");
     expect(bleIssueNote({ kind: "incompatible" })).toBe("This page and the dongle's Bluetooth control do not match. Update the dongle over USB.");
     expect(bleIssueNote({ kind: "failed" })).toBe("Could not reach the dongle over Bluetooth. Is it powered and in range?");

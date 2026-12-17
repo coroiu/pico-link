@@ -45,7 +45,7 @@ export interface AppValue {
   usbMode: UsbModeController;
 
   /** This phone turned Phone control off over Bluetooth: the connect screen explains why the link ended. */
-  notePhoneControlOff?: () => void;
+  notePhoneControlOff?: (headless: boolean) => void;
 
   navigate: (page: PageId) => void;
   /** Opens the focused pairing flow (`pages/headphones/PairingFlow`). */

@@ -78,7 +78,7 @@ describe("Session over BleTransport", () => {
     const sessions: SessionT[] = [];
     const mgr = new BleSessionManager({ onSession: (s) => sessions.push(s), storage: memoryStorage(), pollIntervalMs: 5 });
     await mgr.requestDevice();
-    expect(mgr.issue.getSnapshot()).toEqual({ kind: "needsAllow", reason: "closed" });
+    expect(mgr.issue.getSnapshot()).toEqual({ kind: "needsAllow", reason: "oldFirmware" });
     // A refused attempt is an issue, not a "lost" session replacing whatever the page shows.
     expect(sessions).toHaveLength(0);
     expect(mgr.session).toBeUndefined();
@@ -151,8 +151,8 @@ describe("Session over BleTransport", () => {
 
     it("noteIssue shows why a link ended (Phone control switched off from this phone)", () => {
       const mgr = new BleSessionManager({ onSession: () => {}, storage: memoryStorage() });
-      mgr.noteIssue({ kind: "phoneControlOff" });
-      expect(mgr.issue.getSnapshot()).toEqual({ kind: "phoneControlOff" });
+      mgr.noteIssue({ kind: "phoneControlOff", headless: true });
+      expect(mgr.issue.getSnapshot()).toEqual({ kind: "phoneControlOff", headless: true });
     });
   });
 

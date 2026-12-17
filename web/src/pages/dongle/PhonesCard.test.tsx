@@ -113,7 +113,7 @@ describe("Phones card", () => {
     const { onOff } = await mount({ kind: "ble", headless: true });
     fireEvent.click(screen.getByRole("switch"));
     const d = screen.getByTestId("phone-off-confirm");
-    expect(d).toHaveTextContent("Turn off phone control?");
+    expect(d).toHaveTextContent("Turn off Phone control?");
     expect(d).toHaveTextContent("This phone disconnects. Only a computer over USB can turn it back on.");
     expect(screen.getByTestId("phone-off-go")).toHaveTextContent("Turn off");
     fireEvent.click(screen.getByTestId("phone-off-cancel"));
@@ -175,7 +175,7 @@ describe("Phones card", () => {
     const four = { windowOpen: false, pending: false, phones: [0, 1, 2, 3].map((slot) => ({ slot, connected: false, idTail: `00:0${slot}` })) };
     await mount({ phones: four });
     fireEvent.click(screen.getByTestId("phone-let-in-button"));
-    await waitFor(() => expect(screen.getByTestId("phones-error")).toHaveTextContent("The dongle has no free phone places. Forget a phone first."));
+    await waitFor(() => expect(screen.getByTestId("phones-error")).toHaveTextContent("The dongle already has 4 phones paired. Forget one first."));
   });
 });
 

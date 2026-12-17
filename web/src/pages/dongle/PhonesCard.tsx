@@ -44,7 +44,7 @@ interface PhonesCardProps {
   /** GET_INFO re-read (cable pages poll it while a phone may be asking). */
   refreshInfo?: () => Promise<void>;
   /** This phone switched Phone control off over Bluetooth: the link is about to end. */
-  onPhoneControlOff?: () => void;
+  onPhoneControlOff?: (headless: boolean) => void;
 }
 
 /** Dongle > Phones: the Phone control switch, the bonded phones, and the pre-approval for a phone the dongle cannot be pressed for. */
@@ -92,11 +92,11 @@ export function PhonesCard({ library, info, headless, viaBle, refreshInfo, onPho
     try {
       const outcome = await library.setPhoneControl(false);
       // Over Bluetooth the dongle drops this link as it answers, so the answer may never arrive: a timeout is the expected end.
-      if (viaBle && (outcome.kind === "done" || outcome.kind === "timeout")) onPhoneControlOff?.();
+      if (viaBle && (outcome.kind === "done" || outcome.kind === "timeout")) onPhoneControlOff?.(headless);
       else if (outcome.kind === "done") toast(P.saved);
       else setError(outcome.kind === "tryLater" ? TRY_LATER : D.failed);
     } catch {
-      if (viaBle) onPhoneControlOff?.();
+      if (viaBle) onPhoneControlOff?.(headless);
       else setError(D.failed);
     } finally {
       setBusy(null);
