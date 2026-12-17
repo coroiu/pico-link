@@ -29,7 +29,7 @@ const BODY: &str = "A phone is pairing. Allow lets it control Pico Link.";
 const ALLOWED: &str = "Phone allowed";
 
 /// How long the held confirm lives on C's side: the countdown's length.
-pub(crate) const ASK_WINDOW: Duration = Duration::from_secs(15);
+pub(crate) const ASK_WINDOW: Duration = Duration::from_secs(30);
 /// A longer dwell than a normal confirm: this card arrives unbidden, mid-gesture.
 pub(crate) const ASK_ARM_DWELL: Duration = Duration::from_millis(1000);
 /// How long "Phone allowed" stays up.

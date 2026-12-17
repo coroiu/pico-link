@@ -180,3 +180,23 @@ demand ("press to make it stop"). The cooldown and the 60 s unapproved-link limi
 3. **Reusing `le_device_db.authorized`:** it is BTstack-owned semantics (it also feeds
    `att_connection->authorized`, harmless because no attribute uses AUTHORIZED), and it is a
    coupling to watch on a BTstack upgrade. The migration marker is a one-way grandfathering.
+
+## 9. Implementation notes (N1, pico-link-l838.22.17.1)
+
+- **`gap_authorization_state()` cannot carry the flag.** BTstack returns UNKNOWN for any link whose
+  key is not authenticated (hci.c `gap_authorization_state`), and Just Works is unauthenticated.
+  The firmware reads the `le_device_db` authorized byte directly (`le_device_db_encryption_get`),
+  caches it per link, and invalidates on encryption change and pairing complete. Writes use
+  `le_device_db_encryption_set` with every other field passed back, plus `sm_authorization_grant`.
+- **Pre-approval at pairing** is applied at `PAIRING_COMPLETE` (explicit set), not by granting
+  before SMP finishes.
+- **Slot rule runs at `PAIRING_STARTED`**, where the decision also refuses (disconnect) a pairing
+  that must not proceed; `PAIRING_COMPLETE` removes any bond a refused pairing still produced.
+  A known approved phone that re-pairs becomes the (single) unapproved bond, so another
+  unapproved bond is replaced first.
+- **Failure accounting**: a request that ends without an accept (timeout, ignore, cancel,
+  abandon) is one failure; a link that created an unapproved bond and ended with no request is
+  one failure; Phone control Off is none. Free failures 3, cooldown from the 4th.
+- **No unsolicited frames**: approval is observed by the web polling the status reply; the
+  dongle-side "notify" is the published phones snapshot (screen/LED) only.
+- Status reply `gen` is the latest generation handed out (0 before any request), also when idle.

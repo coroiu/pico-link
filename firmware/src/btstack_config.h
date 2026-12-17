@@ -185,8 +185,8 @@
 #define MAX_ATT_DB_SIZE 512
 #undef MAX_NR_SM_LOOKUP_ENTRIES
 #define MAX_NR_SM_LOOKUP_ENTRIES 3
-#define MAX_NR_LE_DEVICE_DB_ENTRIES 4
-#define NVM_NUM_DEVICE_DB_ENTRIES 4
+#define MAX_NR_LE_DEVICE_DB_ENTRIES 6
+#define NVM_NUM_DEVICE_DB_ENTRIES 6
 // One ATT request buffer lives in every hci_connection_t; the default is a whole
 // ACL payload (1.7 KB). 247 = the ATT MTU the service asks for (244-byte fragments).
 #define ATT_REQUEST_BUFFER_SIZE 247

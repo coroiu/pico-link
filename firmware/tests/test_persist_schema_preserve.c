@@ -396,6 +396,34 @@ static void phone_control_bad_record_reads_on_and_is_kept(void) {
     }
 }
 
+// pico-link-l838.22.17.1: PL:S:16, the approval migration marker. Absent = not migrated; marking
+// writes one record that reads back; a bad CRC or version reads as not migrated (the migration
+// is idempotent, so redoing it is safe); the marker must not look like a prior install to the
+// USB class migration (PL:S:12 and up are not probed), nor disturb PL:S:14/15.
+static void ble_approval_marker_roundtrip(void) {
+    pl_persist_init();
+    assert(!pl_persist_ble_approval_migrated());
+    assert(!fake_find(TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_BLE_APPROVAL_MIGRATED)));
+    assert(PL_PERSIST_INDEX_BLE_APPROVAL_MIGRATED == 16u);
+    assert(pl_persist_ble_approval_mark_migrated());
+    fake_tag_t *t = fake_find(TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_BLE_APPROVAL_MIGRATED));
+    assert(t && t->len == 4);
+    assert(pl_persist_ble_approval_migrated());
+    assert(!fake_find(TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_PHONE_CONTROL)));
+    assert(!pl_persist_store_is_existing() && "the marker alone is not a prior install");
+    uint8_t good[4];
+    memcpy(good, t->data, 4);
+    for (int field = 0; field < 2; field++) { // 0: version byte, 1: CRC
+        uint8_t bad[4];
+        memcpy(bad, good, 4);
+        bad[field == 0 ? 0 : 2] ^= 0x40;
+        fake_store(NULL, TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_BLE_APPROVAL_MIGRATED), bad, 4);
+        assert(!pl_persist_ble_approval_migrated());
+    }
+    fake_store(NULL, TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_BLE_APPROVAL_MIGRATED), good, 4);
+    assert(pl_persist_ble_approval_migrated());
+}
+
 // pico-link-2tc2.13: the codec pin and the supported set outlive a reboot,
 // including a set noted before the device had a record.
 static void codec_choice_survives_reboot(void) {
@@ -905,6 +933,7 @@ int main(void) {
     run("usb hide: a bad record reads off and is kept", usb_hide_bad_record_reads_off_and_is_kept);
     run("phone control survives reboot and defaults on", phone_control_survives_reboot_and_defaults_on);
     run("phone control: a bad record reads on and is kept", phone_control_bad_record_reads_on_and_is_kept);
+    run("ble approval marker PL:S:16 round trip", ble_approval_marker_roundtrip);
     run("codec_choice_survives_reboot", codec_choice_survives_reboot);
     run("noted_codecs_held_per_device", noted_codecs_held_per_device);
     run("forget_clears_noted_codecs", forget_clears_noted_codecs);

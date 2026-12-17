@@ -231,6 +231,7 @@ typedef struct __attribute__((packed)) {
 #define PL_PERSIST_BUTTON_MAP_VERSION 1u
 #define PL_PERSIST_USB_CLASS_VERSION 1u
 #define PL_PERSIST_USB_HIRES_VERSION 1u
+#define PL_PERSIST_BLE_APPROVAL_MIGRATED_VERSION 1u
 
 // Bead pico-link-ryw.15: PL:S:3, the durable preset-id high-water mark.
 // Own version byte, SEPARATE from every other PL:S:<i> version above, same
@@ -3082,6 +3083,23 @@ void pl_persist_execute_pending_usb_hide_write(void) {
         pl_log("persist: wrote usb hide=%u\r\n", (unsigned)on);
     }
     s_usb_hide_write_enqueued = false;
+}
+
+// Bead pico-link-l838.22.17.1. See persist.h's doc comment.
+bool pl_persist_ble_approval_migrated(void) {
+    uint8_t v = 0;
+    return pl_persist_load_u8_setting(
+               PL_PERSIST_INDEX_BLE_APPROVAL_MIGRATED, PL_PERSIST_BLE_APPROVAL_MIGRATED_VERSION, "ble approval marker", &v
+           ) && v == 1;
+}
+
+bool pl_persist_ble_approval_mark_migrated(void) {
+    pl_persist_u8_setting_record_t rec = {.version = PL_PERSIST_BLE_APPROVAL_MIGRATED_VERSION, .value = 1, .crc16 = 0};
+    rec.crc16 = pl_persist_crc16((const uint8_t *)&rec, offsetof(pl_persist_u8_setting_record_t, crc16));
+    return s_tlv_impl->store_tag(
+               &s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_BLE_APPROVAL_MIGRATED),
+               (const uint8_t *)&rec, sizeof(rec)
+           ) == 0;
 }
 
 // Bead pico-link-l838.22.4. See persist.h's doc comment.

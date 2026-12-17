@@ -420,6 +420,12 @@ bool pl_persist_boot_phone_control(uint8_t *on);
 void pl_persist_request_phone_control(uint8_t on);
 void pl_persist_execute_pending_phone_control_write(void);
 
+// Bead pico-link-l838.22.17.1: PL:S:16 marker. migrated() is true once the marker record
+// is present and valid. mark_migrated() stores it synchronously (BTstack context at init,
+// before HCI power-on; the caller has just approved every bond) and returns true on success.
+bool pl_persist_ble_approval_migrated(void);
+bool pl_persist_ble_approval_mark_migrated(void);
+
 // Bead pico-link-g40i.4: the same for PL:S:11, the hardware button's action ids
 // [single, double, hold]. C never interprets them.
 bool pl_persist_boot_button_map(uint8_t map[3]);
@@ -693,6 +699,11 @@ typedef enum {
 // + CRC (usb_class_logic.h). A new record: no schema bump, absent means Off. Read
 // BEFORE tusb_init(), by pl_persist_usb_class_boot(); always written BEFORE PL:S:12.
 #define PL_PERSIST_INDEX_USB_HIRES 15u
+// Bead pico-link-l838.22.17.1: PL:S:16, the one-time marker of the phone approval
+// migration (design 2026-12-17-phone-pairing-approval-gate.md 3). While it is absent the
+// first boot of the approval firmware marks every existing BLE bond approved, then writes
+// it. A new record: no schema bump. Not part of the backup (bonds are not either).
+#define PL_PERSIST_INDEX_BLE_APPROVAL_MIGRATED 16u
 // Bead pico-link-ryw.15: PL:S:3, a FOURTH, independent record under
 // PL_PERSIST_KIND_SETTINGS -- the durable preset-id high-water mark. Own
 // index (3), own version byte (PL_PERSIST_PRESET_NEXT_ID_VERSION in
