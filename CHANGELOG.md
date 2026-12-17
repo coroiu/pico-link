@@ -18,6 +18,12 @@ embeds this file in the release manifest.
 - Let the next phone in approves the next phone for 60 seconds, without a button press.
 - After two failed pairing requests, the dongle stops taking new phones for a minute. The wait grows with each further failure, up to 10 minutes.
 - Phone control doesn't work on the custom board yet.
+- A new 96 kHz audio setting works with Standard and Compatible. It is off by default.
+- With 96 kHz audio on, the dongle offers 96 kHz as well as 48 kHz. The computer picks which one to use.
+- LDAC headphones that play 96 kHz get 96 kHz. Other headphones get 48 kHz.
+- Turning 96 kHz audio on or off restarts the dongle.
+- 96 kHz audio turns off again after two failed tries, or two crashes soon after starting.
+- 96 kHz audio is tested on macOS only.
 
 ### Changed
 - Pairing a phone now starts on the phone. On a board without a screen, such as the Pico 2 W, tap Pair on the phone, then press the dongle's button within 15 seconds.
@@ -26,6 +32,7 @@ embeds this file in the release manifest.
 - New button defaults: single press Voice mode, double press Play / pause, hold Pair new headphones.
 - Boards where you changed the buttons keep their settings.
 - On a Pico 2 W you haven't changed, a single press now does Voice mode instead of Play / pause.
+- The Hi-res USB audio mode from 0.19.0 is now Standard with 96 kHz audio on. Your setting moves over on its own.
 
 ## [0.19.0] - 2026-12-17
 

@@ -623,6 +623,12 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 of record are indexed in `.planning/design/INDEX.md`; history is in
 `.planning/progress.md`.
 
+**Since v0.19.0 (main is ahead, unreleased)**
+- Phone-initiated pairing merged; hardware proof pending (`l838.22.8`).
+- Custom-board ESP32 phone control source merged (`l838.6.1`); S2/S3 hardware pending.
+- 96 kHz audio toggle (replaces the Hi-res mode) implemented, Mac-proven (H1-H5b). Open: failed-trial revert test `f1rf.16.15`, forced/prefer-96 spike `f1rf.16.12` and design `f1rf.16.9`; Windows/PS5 unverified.
+- Web Home spacing fix.
+
 **Shipped in v0.19.0**
 - **BLE phone control** (`PL_BLE_CONTROL`, default ON on CYW43 boards: Pimoroni
   Pico Plus 2 W and Pico 2 W). Web Bluetooth on Android Chrome; bonded phones, a

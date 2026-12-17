@@ -36,21 +36,22 @@ off-the-shelf boards, see [Hardware](#hardware).*
 This list describes the boards with a screen. The Pico 2 W has none, so there you
 see and manage these things in the web companion instead.
 
-- **Driverless USB audio in.** Three USB audio modes. Pick one in Settings on
+- **Driverless USB audio in.** Two USB audio modes. Pick one in Settings on
   the dongle or on the web Dongle page.
   - **Standard** is for computers, and it's the default. USB Audio Class 2,
     16-bit / 48 kHz.
   - **Compatible** is for game consoles and older devices. USB Audio Class 1.
-  - **Hi-res** is for 96 kHz music. USB Audio Class 2, 16-bit / 96 kHz.
   - In Compatible mode the volume syncs one way. Changing it on the computer or
     console changes the dongle volume, but the dongle's own volume doesn't
     change theirs.
-  - With Hi-res, LDAC runs at 96 kHz on headphones that support it. Other
-    headphones get 48 kHz.
-  - Hi-res needs a strong Bluetooth link. On a weak link it skips more than
-    Standard.
-  - The dongle restarts to apply a mode, and goes back to the old mode if the
-    new one doesn't work.
+  - **96 kHz audio** is a separate setting for Standard and Compatible. It is
+    off by default. When it is on, the dongle offers 96 kHz as well as 48 kHz,
+    and the computer picks which one to use. LDAC headphones that play 96 kHz
+    get 96 kHz. Other headphones get 48 kHz.
+  - 96 kHz audio needs a strong Bluetooth link. On a weak link it skips more
+    than with it off.
+  - Changing the mode, or turning 96 kHz audio on or off, restarts the dongle.
+    It goes back to the old setting if the new one doesn't work.
 - **Hide USB audio** (off by default). Removes the dongle's sound card from the
   computer 30 seconds after the last headphones disconnect, and brings it back
   when headphones connect. Works in Standard and Compatible. Only tried on
@@ -315,7 +316,7 @@ what it is doing. There is no Windows or Linux version.
 
 ## Status
 
-Built and used on macOS. Windows and Linux hosts are not tested yet. Hi-res and
+Built and used on macOS. Windows and Linux hosts are not tested yet. 96 kHz audio and
 Hide USB audio have only been tried on macOS. This is a
 hobby project that moves quickly; the
 [releases page](https://github.com/coroiu/pico-link/releases) says what each
@@ -358,7 +359,7 @@ Two CMake options decide which USB and control features a build has:
 
 | Option | Default | What it does |
 |--------|---------|--------------|
-| `PL_HIRES_USB` | ON, all boards | Offers the Hi-res USB audio mode |
+| `PL_HIRES_USB` | ON, all boards | Offers the 96 kHz audio setting |
 | `PL_BLE_CONTROL` | ON on boards with the CYW43 radio, OFF on the custom board | Phone control over Bluetooth. Not available on the custom board; turning it on there fails the build. |
 
 ### Desktop emulator
