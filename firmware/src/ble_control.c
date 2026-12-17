@@ -74,6 +74,8 @@ static pl_ble_outcome_t s_outcome;
 static int8_t s_link_approved = -1; // cache of the live link's authorized byte; -1 = unknown
 static pl_ble_link_class_t s_cls_prev;
 static uint8_t s_cnt_approved;   // bonds with the authorized byte set (cached by recount())
+static pl_ble_lru_t s_lru;       // l838.22.18: approved bond slots, most recently used first
+static uint32_t s_evictions;     // approved phones removed to make room (log/diagnostics)
 static bool s_revoked; // the connected phone's bond was forgotten: link no longer authorised
 static uint64_t s_since_us, s_last_active_us;
 static volatile uint8_t s_req_allow;
@@ -259,6 +261,34 @@ static int first_unapproved_except(int except) {
     return -1;
 }
 
+// Bit i = slot i holds an approved bond. BTstack context.
+static uint8_t approved_mask(void) {
+    uint8_t m = 0;
+    int max = le_device_db_max_count();
+    for (int i = 0; i < max && i < 8; i++) {
+        if (slot_used(i, NULL) && slot_approved(i)) {
+            m |= (uint8_t)(1u << i);
+        }
+    }
+    return m;
+}
+
+// Write the use order when it changed (a change is at most one per connection: touch runs
+// when an approved link comes up or a phone is approved, and the same phone reconnecting is
+// no change). A failed write is only logged: the order is advisory and the next change
+// writes it again.
+static void lru_persist(void) {
+    if (!pl_persist_ble_phone_lru_store(s_lru.order, s_lru.n)) {
+        pl_log("ble: phone use order not saved\r\n");
+    }
+}
+
+static void lru_touch(int slot) {
+    if (slot >= 0 && pl_ble_lru_touch(&s_lru, (uint8_t)slot)) {
+        lru_persist();
+    }
+}
+
 // Rebuild the snapshot from the bond DB and publish it if it changed. BTstack
 // context only; the thread-context reader copies under save_and_disable_interrupts.
 // Only APPROVED bonds are phones to the UI (design 3): the unapproved one is nobody's
@@ -342,7 +372,24 @@ static bool approve_link(hci_con_handle_t con, const char *why) {
         pl_log("ble: approve (%s) failed: no bond slot\r\n", why);
         return false;
     }
+    // l838.22.18: with every approved slot taken the owner's approval replaces the approved phone
+    // used longest ago. Only here, only on the owner's yes (button, Allow, op 28 window): a
+    // stranger's pairing never reaches this, so it cannot evict anyone. The slot count of the
+    // table is unchanged (one out, the new phone's bond is already in).
+    recount();
+    if (pl_ble_approve_needs_eviction(s_cnt_approved, slot_approved(idx))) {
+        int victim = pl_ble_lru_victim(&s_lru, approved_mask(), idx);
+        if (victim < 0) {
+            pl_log("ble: approve (%s) failed: no phone to replace\r\n", why);
+            return false;
+        }
+        le_device_db_remove(victim);
+        (void)pl_ble_lru_forget(&s_lru, (uint8_t)victim);
+        s_evictions++;
+        pl_log("ble: phone slot %d removed to make room (used longest ago)\r\n", victim);
+    }
     slot_set_approved(idx);
+    lru_touch(idx);
     sm_authorization_grant(con);
     s_link_approved = 1;
     pl_ble_cooldown_reset(&s_cooldown);
@@ -427,6 +474,7 @@ static void do_forget(uint32_t mask) {
             gap_disconnect(s_con);
         }
         le_device_db_remove(i);
+        (void)pl_ble_lru_forget(&s_lru, (uint8_t)i); // RAM only: sanitised against the bonds at boot
         pl_log("ble: phone slot %d forgotten\r\n", i);
     }
     s_phones_dirty = true;
@@ -534,7 +582,7 @@ static void handle_approval(const pl_ble_rx_step_t *s) {
     if (s->wValue == PL_BLE_APPROVAL_REQUEST) {
         recount();
         pl_ble_req_decision_t d = pl_ble_approval_request_decide(
-            s_enabled, approved, pending, window_open(), s_cnt_approved, pl_ble_cooldown_active(&s_cooldown, now)
+            s_enabled, approved, pending, window_open(), pl_ble_cooldown_active(&s_cooldown, now)
         );
         switch (d) {
         case PL_BLE_REQ_ST_START:
@@ -552,7 +600,7 @@ static void handle_approval(const pl_ble_rx_step_t *s) {
             pl_log("ble: approval request refused (cooldown)\r\n");
             break;
         default:
-            break; // OFF, APPROVED, PENDING (never extended), FULL: the reply says why
+            break; // OFF, APPROVED, PENDING (never extended): the reply says why
         }
     } else if (s->wValue == PL_BLE_APPROVAL_CANCEL && pending) {
         confirm_finish(PL_BLE_END_CANCELLED, "cancelled by the phone");
@@ -561,8 +609,7 @@ static void handle_approval(const pl_ble_rx_step_t *s) {
     pending = s_confirm.active && s_confirm_con == s_con;
     recount();
     pl_ble_apr_state_t st = pl_ble_approval_state(
-        s_enabled, approved, pending, pl_ble_cooldown_active(&s_cooldown, now), s_cnt_approved >= PL_BLE_PHONE_MAX,
-        s_outcome
+        s_enabled, approved, pending, pl_ble_cooldown_active(&s_cooldown, now), s_outcome
     );
     uint32_t rem = pending && s_confirm.deadline_us > now ? (uint32_t)((s_confirm.deadline_us - now) / 1000u) : 0u;
     bool headless = false;
@@ -673,7 +720,7 @@ static uint8_t hello_state(hci_con_handle_t con) {
     if (s_cnt_approved >= PL_BLE_PHONE_MAX) {
         st |= PL_BLE_HELLO_SLOTS_FULL;
     }
-    if (pl_ble_confirm_ok(s_enabled, s_cnt_approved, pl_ble_cooldown_active(&s_cooldown, now_us()))) {
+    if (pl_ble_confirm_ok(s_enabled, pl_ble_cooldown_active(&s_cooldown, now_us()))) {
         st |= PL_BLE_HELLO_CONFIRM_OK;
     }
     if (con == s_con && s_confirm.active) {
@@ -773,7 +820,7 @@ static void on_connected(hci_con_handle_t h, uint16_t interval, uint8_t latency)
     // access that would otherwise start it. Only when a pairing could succeed.
     recount();
     if (pl_ble_should_request_pairing(
-            s_enabled, window_open(), s_cnt_approved, pl_ble_cooldown_active(&s_cooldown, now_us())
+            s_enabled, window_open(), pl_ble_cooldown_active(&s_cooldown, now_us())
         )) {
         sm_request_pairing(h);
         pl_log("ble: security request sent\r\n");
@@ -942,7 +989,7 @@ static void sm_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t size
         bool other_unapproved = first_unapproved_except(known_slot) >= 0;
         bool window = window_open();
         pl_ble_pair_start_t d = pl_ble_pair_start_decide(
-            live, s_enabled, window, s_cnt_approved, other_unapproved,
+            live, s_enabled, window, other_unapproved,
             pl_ble_cooldown_active(&s_cooldown, now_us()), known_slot >= 0
         );
         if (!live) {
@@ -966,9 +1013,7 @@ static void sm_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t size
             if (d == PL_BLE_START_DECLINE_COOLDOWN) {
                 s_conf_stats.cooldown_declines++;
             }
-            pl_log("ble: pairing declined (%s)\r\n", d == PL_BLE_START_DECLINE_FULL    ? "all phone slots taken"
-                                                      : d == PL_BLE_START_DECLINE_OFF  ? "phone control off"
-                                                                                       : "cooldown");
+            pl_log("ble: pairing declined (%s)\r\n", d == PL_BLE_START_DECLINE_OFF ? "phone control off" : "cooldown");
             gap_disconnect(h); // ends the link; PAIRING_COMPLETE (if SMP still finishes) removes any bond
         } else {
             pl_log("ble: pairing started (%s%s)\r\n", known_slot >= 0 ? "known phone" : "new phone",
@@ -1121,7 +1166,7 @@ static void timer_handler(btstack_timer_source_t *ts) {
 #endif
     if (__atomic_exchange_n(&s_req_allow, 0, __ATOMIC_ACQ_REL) != 0) {
         recount();
-        if (s_working && s_enabled && pl_ble_can_open_window(s_cnt_approved)) {
+        if (s_working && s_enabled) {
             pl_ble_window_open(&s_window, now);
             pl_ble_cooldown_reset(&s_cooldown); // an op 28 window starts the rate limit over
             s_adv_applied = (pl_ble_adv_t)0xFF;
@@ -1132,7 +1177,7 @@ static void timer_handler(btstack_timer_source_t *ts) {
                 pl_log("ble: security request sent\r\n");
             }
         } else {
-            pl_log("ble: allow request refused (%s)\r\n", !s_working ? "stack down" : !s_enabled ? "phone control off" : "slots full");
+            pl_log("ble: allow request refused (%s)\r\n", !s_working ? "stack down" : "phone control off");
         }
     }
     uint8_t enable = __atomic_exchange_n(&s_req_enable, 0, __ATOMIC_ACQ_REL);
@@ -1200,6 +1245,9 @@ static void timer_handler(btstack_timer_source_t *ts) {
         // I1: nothing may sit in the radio unauthorised or silent.
         pl_ble_link_class_t cls = pl_ble_link_class(link_usable(s_con), link_authorised(s_con));
         if (cls != s_cls_prev) {
+            if (cls == PL_BLE_CLASS_APPROVED) {
+                lru_touch(sm_le_device_index(s_con)); // an approved phone's link came up: it is the freshest
+            }
             s_cls_prev = cls;
             s_since_us = now; // bond completed / approval lost: the class's own clock starts
             s_phones_dirty = true;
@@ -1279,6 +1327,18 @@ void pl_ble_control_init(void) {
         }
     }
     recount();
+
+    // Bead pico-link-l838.22.18: the use order of the approved phones. Persisted order first,
+    // then reconciled with the bonds actually present (unknown approved slots count as oldest,
+    // in slot order). Not rewritten here: the next change writes it.
+    {
+        uint8_t saved[PL_BLE_BOND_TABLE];
+        uint8_t n = pl_persist_ble_phone_lru_load(saved, sizeof(saved));
+        pl_ble_lru_init(&s_lru);
+        memcpy(s_lru.order, saved, n);
+        s_lru.n = n;
+        (void)pl_ble_lru_sanitize(&s_lru, approved_mask());
+    }
 
     // Bead pico-link-l838.22.4: the persisted setting, applied before the first tick
     // (pl_persist_init has run). No record = On.

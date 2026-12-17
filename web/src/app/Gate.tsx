@@ -43,7 +43,6 @@ interface GateProps {
 export function bleIssueNote(issue: BleIssue): string {
   switch (issue.kind) {
     case "needsAllow":
-      if (issue.reason === "full") return "The dongle already has 4 phones paired. Forget one first.";
       return issue.reason === "cooldown" ? "The dongle isn't taking new phones right now. Wait a minute or more, then try again." : "This dongle's firmware is too old to pair from a phone. Update it over USB.";
     case "declined":
       return issue.headless ? "The dongle didn't give this phone access. Try again, and press the dongle's button within 15 seconds." : "The dongle didn't give this phone access. Try again, and choose Allow within 15 seconds.";

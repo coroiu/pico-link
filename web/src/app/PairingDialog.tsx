@@ -39,8 +39,6 @@ export function pairWords(v: PairView): Words {
       return { title: C.cancelledTitle, body: C.cancelledBody, primary: { label: C.askAgain, run: (c) => c.ask() }, secondary: CLOSE };
     case "cooldown":
       return { title: C.cooldownTitle, body: C.cooldownBody(v.cooldownS), secondary: CLOSE };
-    case "full":
-      return { title: C.fullTitle, body: C.fullBody, secondary: CLOSE };
     case "off":
       return { title: C.offTitle, body: screenOrButton(C.offBodyHeadless, C.offBodyScreen), secondary: CLOSE };
     case "dropped":

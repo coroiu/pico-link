@@ -88,10 +88,10 @@ describe("phone-initiated pairing (hello bit 4)", () => {
     expect((err as BleNeedsAllowError).reason).toBe("oldFirmware");
   });
 
-  it("slots full: reason full, even when nothing else is offered", async () => {
+  it("slots full is not a refusal any more: nothing else offered still reads as old firmware", async () => {
     const { transport } = setup(HELLO_STATE_SLOTS_FULL);
     const err = await transport.open().catch((e: unknown) => e);
-    expect((err as BleNeedsAllowError).reason).toBe("full");
+    expect((err as BleNeedsAllowError).reason).toBe("oldFirmware");
   });
 
   it("old firmware with its window open keeps the single 800 ms retry and never shows the prompt", async () => {

@@ -232,6 +232,14 @@ typedef struct __attribute__((packed)) {
 #define PL_PERSIST_USB_CLASS_VERSION 1u
 #define PL_PERSIST_USB_HIRES_VERSION 1u
 #define PL_PERSIST_BLE_APPROVAL_MIGRATED_VERSION 1u
+#define PL_PERSIST_BLE_PHONE_LRU_VERSION 1u
+#define PL_PERSIST_BLE_PHONE_LRU_MAX 6u
+typedef struct __attribute__((packed)) {
+    uint8_t version;
+    uint8_t n;
+    uint8_t order[PL_PERSIST_BLE_PHONE_LRU_MAX];
+    uint16_t crc16;
+} pl_persist_ble_phone_lru_record_t;
 
 // Bead pico-link-ryw.15: PL:S:3, the durable preset-id high-water mark.
 // Own version byte, SEPARATE from every other PL:S:<i> version above, same
@@ -3099,6 +3107,37 @@ bool pl_persist_ble_approval_mark_migrated(void) {
     return s_tlv_impl->store_tag(
                &s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_BLE_APPROVAL_MIGRATED),
                (const uint8_t *)&rec, sizeof(rec)
+           ) == 0;
+}
+
+// Bead pico-link-l838.22.18. See persist.h's doc comment.
+uint8_t pl_persist_ble_phone_lru_load(uint8_t *out, uint8_t cap) {
+    pl_persist_ble_phone_lru_record_t rec;
+    int len = s_tlv_impl->get_tag(
+        &s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_BLE_PHONE_LRU), (uint8_t *)&rec, sizeof(rec)
+    );
+    if (len != (int)sizeof(rec) || rec.version != PL_PERSIST_BLE_PHONE_LRU_VERSION || rec.n > PL_PERSIST_BLE_PHONE_LRU_MAX ||
+        rec.crc16 != pl_persist_crc16((const uint8_t *)&rec, offsetof(pl_persist_ble_phone_lru_record_t, crc16))) {
+        return 0;
+    }
+    uint8_t n = rec.n < cap ? rec.n : cap;
+    memcpy(out, rec.order, n);
+    return n;
+}
+
+bool pl_persist_ble_phone_lru_store(const uint8_t *order, uint8_t n) {
+    if (n > PL_PERSIST_BLE_PHONE_LRU_MAX) {
+        return false;
+    }
+    pl_persist_ble_phone_lru_record_t rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.version = PL_PERSIST_BLE_PHONE_LRU_VERSION;
+    rec.n = n;
+    memcpy(rec.order, order, n);
+    rec.crc16 = pl_persist_crc16((const uint8_t *)&rec, offsetof(pl_persist_ble_phone_lru_record_t, crc16));
+    return s_tlv_impl->store_tag(
+               &s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_BLE_PHONE_LRU), (const uint8_t *)&rec,
+               sizeof(rec)
            ) == 0;
 }
 

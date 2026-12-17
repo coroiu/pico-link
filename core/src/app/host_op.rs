@@ -27,7 +27,7 @@
 //! | 26 | `SET_ABR_FLOOR` | `floor` (`u8`: `1` 330, `2` 246, `3` 198 kbps) |
 //! | 27 | `SET_USB_CLASS` | `class` (`u8`: `1` UAC1, `2` UAC2; any other value, the v0.19/v0.20 `3` included, is a no-op) |
 //!
-//! | 28 | `PHONE_ALLOW` | (none). Opens the 60 s window; `STORE_FULL` at 4 phones, `UNKNOWN_OP` without BLE control |
+//! | 28 | `PHONE_ALLOW` | (none). Opens the 60 s window (at 4 phones too: approving the next replaces the phone used longest ago); `NOT_READY` while Phone control is off, `UNKNOWN_OP` without BLE control |
 //! | 29 | `PHONE_FORGET` | `slot` (`u8`, `0xFF` = every phone); `NOT_FOUND` for an empty slot |
 //!
 //! | 30 | `SET_USB_HIDE` | `on` (`u8`: `0` or `1`). Hides the USB sound card while no headphones are connected (bead `pico-link-dag6.6`) |
@@ -824,18 +824,17 @@ impl App {
     /// `UNKNOWN_OP` while C has never reported phones (no BLE control in this
     /// build): the op mask does not offer it either.
     fn host_op_phone_allow(&mut self, seq: u8, op: u8) -> HostOpStatus {
-        let (full, on) = {
+        // Four phones no longer refuse the window (bead `pico-link-l838.22.18`): approving the
+        // next phone replaces the one used longest ago, so nobody is locked out.
+        let on = {
             let model = self.model.borrow();
             match model.phones.as_ref() {
                 None => return HostOpStatus::rejected(seq, op, OpError::UnknownOp),
-                Some(p) => (p.full(), model.phone_control),
+                Some(_) => model.phone_control,
             }
         };
         if !on {
             return HostOpStatus::rejected(seq, op, OpError::NotReady);
-        }
-        if full {
-            return HostOpStatus::rejected(seq, op, OpError::StoreFull);
         }
         self.commands.borrow_mut().push_back(Command::PhoneAllow);
         HostOpStatus::done(seq, op)
