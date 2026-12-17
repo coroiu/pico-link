@@ -66,6 +66,19 @@ fn scenes(w: u32) -> Vec<(&'static str, image::RgbImage)> {
     app.handle_input(vec![NavIntent::Select]);
     out.push(("phone_allowed", shot(&mut app, w)));
 
+    // Four phones already allowed: the ask and the flash say the longest-ago phone goes.
+    let mut app = App::new(w, 240);
+    app.tick(T0);
+    let four = (0..4u8).map(|slot| pico_link_core::app::PhoneEntry { slot, flags: 0, id_tail: [slot, slot] }).collect::<Vec<_>>();
+    app.handle_event(Event::PhonesChanged { window_open: false, confirm_gen: 0, phones: four.clone() });
+    app.handle_event(Event::PhonesChanged { window_open: false, confirm_gen: 1, phones: four });
+    app.render();
+    at(&mut app, 200_000);
+    out.push(("ask_replaces", shot(&mut app, w)));
+    at(&mut app, 5_000_000);
+    app.handle_input(vec![NavIntent::Select]);
+    out.push(("phone_allowed_replaced", shot(&mut app, w)));
+
     // Over Settings: the modal is above any screen.
     let mut app = App::new(w, 240);
     app.tick(T0);

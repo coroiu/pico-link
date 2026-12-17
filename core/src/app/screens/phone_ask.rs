@@ -25,10 +25,10 @@ use super::super::ScreenId;
 /// user finds the switch that stops these.
 pub(crate) const PHONE_CONTROL_TITLE: &str = "Phone control";
 const HEADLINE: &str = "Allow a new phone?";
-const BODY: &str = "A phone is asking to pair. Allow or Ignore?";
-const BODY_REPLACES: &str = "A phone is asking to pair. Allowing it removes the phone used longest ago.";
+const BODY: &str = "A phone is asking for access. Allow or Ignore?";
+const BODY_REPLACES: &str = "Allowing it removes the phone used longest ago.";
 const ALLOWED: &str = "Phone allowed";
-const ALLOWED_REPLACED: &str = "Phone allowed. The phone used longest ago was removed.";
+const ALLOWED_REPLACED: &str = "Allowed. Phone used longest ago removed.";
 
 /// How long the held confirm lives on C's side: the countdown's length.
 pub(crate) const ASK_WINDOW: Duration = Duration::from_secs(30);

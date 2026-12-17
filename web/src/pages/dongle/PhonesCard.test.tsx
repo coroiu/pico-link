@@ -89,10 +89,10 @@ describe("Phones card", () => {
 
   it("pending on a headless board names the button; on a screen board it names Allow", async () => {
     await mount({ headless: true, phoneControl: { enabled: true, confirmPending: true } });
-    expect(screen.getByTestId("phones-pending")).toHaveTextContent("A phone is asking to pair. Press the button on the dongle to give it access.");
+    expect(screen.getByTestId("phones-pending")).toHaveTextContent("A phone is asking for access. Press the button on the dongle to give it access.");
     cleanup();
     await mount({ headless: false, phoneControl: { enabled: true, confirmPending: true } });
-    expect(screen.getByTestId("phones-pending")).toHaveTextContent("A phone is asking to pair. Choose Allow on the dongle's screen.");
+    expect(screen.getByTestId("phones-pending")).toHaveTextContent("A phone is asking for access. Choose Allow on the dongle's screen.");
   });
 
   it("pending from the library tail shows too", async () => {
@@ -174,7 +174,7 @@ describe("Phones card", () => {
   it("op 28 with four phones paired opens the window and says the next phone replaces the oldest", async () => {
     const four = { windowOpen: false, pending: false, phones: [0, 1, 2, 3].map((slot) => ({ slot, connected: false, idTail: `00:0${slot}` })) };
     await mount({ phones: four });
-    expect(screen.getByTestId("phone-allow-next-replaces")).toHaveTextContent("With 4 phones allowed, the next phone replaces the one used longest ago.");
+    expect(screen.getByTestId("phone-allow-next-replaces")).toHaveTextContent("With 4 phones allowed, allowing a fifth removes the phone used longest ago.");
     fireEvent.click(screen.getByTestId("phone-allow-next-button"));
     await waitFor(() => expect(screen.getByTestId("phone-allow-next-open")).toHaveTextContent("Pair the phone within 60 seconds."));
     expect(screen.queryByTestId("phones-error")).toBeNull();
