@@ -80,13 +80,12 @@ pub struct UsbClassStatus {
 }
 
 impl UsbClassStatus {
-    /// Normalises the wire fields: `committed` and `trial` outside `1..=3` read
-    /// as none (3 is only ever a stale value from older firmware; the modes mask
-    /// no longer offers it). A non-zero `active` is kept even when it is a class
+    /// Normalises the wire fields: `committed` and `trial` outside `1..=2` read
+    /// as none (the v0.19/v0.20 class 3 is gone). A non-zero `active` is kept even when it is a class
     /// this image does not know (a future one), so it can be named neutrally.
     #[must_use]
     pub fn from_wire(active: u8, committed: u8, trial: u8, last_result: u8, modes_supported: u8, last_trial: u8, hires: u8) -> Self {
-        let class = |v: u8| if matches!(v, 1..=3) { v } else { 0 };
+        let class = |v: u8| if matches!(v, 1..=2) { v } else { 0 };
         Self { active, committed: class(committed), trial: class(trial), last_result, modes_supported, last_trial: class(last_trial), hires: UsbHires::from_wire(hires) }
     }
 
@@ -96,11 +95,10 @@ impl UsbClassStatus {
         self.active != 0
     }
 
-    /// Whether this image accepts `class` (`1..=3`): its bit in the mask C
-    /// reported. `3` (Hi-res) is set only by a firmware built with `PL_HIRES_USB`.
+    /// Whether this image accepts `class` (`1..=2`): its bit in the mask C reported.
     #[must_use]
     pub fn supports(&self, class: u8) -> bool {
-        matches!(class, 1..=3) && self.modes_supported & (1 << class) != 0
+        matches!(class, 1..=2) && self.modes_supported & (1 << class) != 0
     }
 
     /// The row and picker exist only when there is a real choice: C has
@@ -117,7 +115,6 @@ impl UsbClassStatus {
         match class {
             1 => String::from("Compatible"),
             2 => String::from("Standard"),
-            3 => String::from("Hi-res"),
             n => format!("Mode {n}"),
         }
     }
@@ -129,7 +126,6 @@ impl UsbClassStatus {
         match class {
             1 => "For game consoles and older devices",
             2 => "For computers",
-            3 => "For 96 kHz music",
             _ => "",
         }
     }
@@ -156,7 +152,7 @@ impl App {
         self.model.borrow_mut().usb_class = status;
         if status.last_result != USB_RESULT_REVERTED {
             self.usb_notice_shown.set(false);
-        } else if !self.usb_notice_shown.get() && status.known() && matches!(status.active, 1..=3) {
+        } else if !self.usb_notice_shown.get() && status.known() && matches!(status.active, 1..=2) {
             self.usb_notice_shown.set(true);
             let notice = UsbNotice::reverted(status.active, status.last_trial, status.hires.last_revert);
             let commands = Rc::clone(&self.commands);

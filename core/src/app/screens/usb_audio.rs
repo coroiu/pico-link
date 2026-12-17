@@ -1,7 +1,7 @@
 //! The USB AUDIO Settings entry (bead `pico-link-53wk.5`, design
 //! `.planning/design/2026-12-15-usb-mode-ux.md` sec 4): the row's value, the
-//! up-to-three-option picker, the "Switch to ...?" confirm, the "Restarting" message
-//! and the "Back to ..." notice. All copy is the design's string table.
+//! two-option picker with the 96 kHz row under it, the "Switch to ...?" confirm, the "Restarting" message
+//! the "Back to ..." notice and the 96 kHz confirm. All copy is the design's string table.
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -51,9 +51,28 @@ pub(crate) fn row_value(status: UsbClassStatus) -> Option<String> {
     }
 }
 
-/// Picker options: Standard, Compatible, then Hi-res (only when the image has it), the check on the active class, the
-/// trial row's note reading `Trying`. What each mode is for sits under the rows,
-/// for the focused one (see [`help::usb_mode_note`]).
+/// The 96 kHz row's value: `Trying` while a change is pending, else the committed state.
+pub(crate) fn toggle_value(status: UsbClassStatus) -> &'static str {
+    if status.hires.pending {
+        TESTING
+    } else if status.hires.on {
+        "On"
+    } else {
+        "Off"
+    }
+}
+
+/// The state a pick of the 96 kHz row asks for: the opposite of the committed state, or
+/// the committed state itself while a change is pending (confirming cancels the trial,
+/// like picking the committed class).
+fn toggle_target(status: UsbClassStatus) -> bool {
+    status.hires.on == status.hires.pending
+}
+
+/// Picker options: Standard, Compatible, then the 96 kHz row (only when the image has it;
+/// `On` / `Off`, `Trying` while a change rides the trial), the check on the active class,
+/// the trial row's note reading `Trying`. What each row is for sits under the rows, for the
+/// focused one (see [`help::usb_mode_note`]).
 fn options(status: UsbClassStatus) -> (Vec<PickerOption>, Option<ListItemKey>) {
     let option = |class: u8| {
         PickerOption {
@@ -64,7 +83,16 @@ fn options(status: UsbClassStatus) -> (Vec<PickerOption>, Option<ListItemKey>) {
             locked: false,
         }
     };
-    let rows: Vec<PickerOption> = [2, 1, 3].into_iter().filter(|c| status.supports(*c)).map(option).collect();
+    let mut rows: Vec<PickerOption> = [2, 1].into_iter().filter(|c| status.supports(*c)).map(option).collect();
+    if status.hires.supported {
+        rows.push(PickerOption {
+            key: ListItemKey::from_u64(help::KEY_TOGGLE),
+            label: String::from(help::TOGGLE_LABEL),
+            note: Some((String::from(toggle_value(status)), Tone::Secondary)),
+            selectable: true,
+            locked: false,
+        });
+    }
     (rows, Some(ListItemKey::from_u64(u64::from(status.active))))
 }
 
@@ -77,6 +105,11 @@ pub(crate) fn build_usb_audio_picker_screen(model: &ModelHandle, commands: &Rc<R
     let model_for_pick = Rc::clone(model);
     let commands = Rc::clone(commands);
     let on_pick = move |key: ListItemKey| {
+        if key.as_u64() == help::KEY_TOGGLE {
+            let on = toggle_target(model_for_pick.borrow().usb_class);
+            let commands = Rc::clone(&commands);
+            return Action::PushView(Box::new(move || build_toggle_confirm_screen(on, commands)));
+        }
         let class = u8::try_from(key.as_u64()).unwrap_or(0);
         if class == model_for_pick.borrow().usb_class.active || !model_for_pick.borrow().usb_class.supports(class) {
             return Action::None;
@@ -86,13 +119,13 @@ pub(crate) fn build_usb_audio_picker_screen(model: &ModelHandle, commands: &Rc<R
     };
     let model_for_help = Rc::clone(model);
     let help_lookup: crate::render::DynHelpLookup = Rc::new(move |key| {
-        let page = if model_for_help.borrow().usb_class.supports(3) { &help::USB_AUDIO_HIRES } else { &help::USB_AUDIO };
+        let page = if model_for_help.borrow().usb_class.hires.supported { &help::USB_AUDIO_96K } else { &help::USB_AUDIO };
         Some(HelpRef::at_option(page, key))
     });
     let extras = PickerExtras {
         help: None,
         help_dyn: Some(help_lookup),
-        footer: Some(|key| u8::try_from(key.as_u64()).ok().and_then(help::usb_mode_note)),
+        footer: Some(|key| help::usb_mode_note(key.as_u64())),
     };
     build_picker_view_screen_with(ScreenId::SettingsPicker(SettingsPickerKind::UsbClass), USB_AUDIO_TITLE, None, extras, projection, on_pick)
 }
@@ -100,11 +133,26 @@ pub(crate) fn build_usb_audio_picker_screen(model: &ModelHandle, commands: &Rc<R
 /// The confirm body: the target mode's volume behaviour, in the info page's
 /// words, then what the restart may do.
 pub(crate) fn confirm_body(class: u8) -> String {
-    if class == 3 {
-        return String::from(help::HIRES_CONFIRM_BODY);
-    }
     let volume = if class == 1 { help::VOLUME_ONE_WAY } else { help::VOLUME_BOTH_WAYS };
     format!("{volume} A new device may appear.")
+}
+
+/// The 96 kHz confirm's body for the state it asks for.
+pub(crate) const fn toggle_confirm_body(on: bool) -> &'static str {
+    if on {
+        help::TOGGLE_CONFIRM_ON_BODY
+    } else {
+        help::TOGGLE_CONFIRM_OFF_BODY
+    }
+}
+
+fn build_toggle_confirm_screen(on: bool, commands: Rc<RefCell<VecDeque<Command>>>) -> Screen {
+    let headline = if on { help::TOGGLE_CONFIRM_ON_HEADLINE } else { help::TOGGLE_CONFIRM_OFF_HEADLINE };
+    let view = ConfirmView::new(headline, toggle_confirm_body(on), Verb::Restart, move || {
+        commands.borrow_mut().push_back(Command::SetUsbHires { on });
+        Action::PushView(Box::new(|| Screen::new(USB_AUDIO_TITLE, vec![Box::new(MessageView::new(RESTARTING))])))
+    });
+    Screen::new(USB_AUDIO_TITLE, vec![Box::new(view)])
 }
 
 fn build_confirm_screen(class: u8, commands: Rc<RefCell<VecDeque<Command>>>) -> Screen {
@@ -145,15 +193,15 @@ impl UsbNotice {
     }
 
     /// A trial reverted; `active` is the class now running and `last_trial` the
-    /// class that failed (`0` = C does not know). With two modes the failed one
-    /// is the other; with three (`hires`, the image has Hi-res) it is not
-    /// derivable, so an unknown one gets the generic wording.
-    pub(crate) fn reverted(active: u8, last_trial: u8, hires: bool) -> Self {
+    /// class that failed (`0` = C does not know; with two modes the failed one is the
+    /// other). `toggle` = the 96 kHz setting was the change (GET_INFO `usb_hires` bit 4):
+    /// the notice names it, and the class is not blamed.
+    pub(crate) fn reverted(active: u8, last_trial: u8, toggle: bool) -> Self {
         let now = UsbClassStatus::class_name(active);
-        let body = if matches!(last_trial, 1..=3) && last_trial != active {
+        let body = if toggle {
+            String::from(help::TOGGLE_REVERT_BODY)
+        } else if matches!(last_trial, 1..=2) && last_trial != active {
             format!("{} didn't work after two tries. Pico Link is on {now} again.", UsbClassStatus::class_name(last_trial))
-        } else if hires {
-            format!("The new mode didn't work after two tries. Pico Link is on {now} again.")
         } else {
             format!("{} didn't work after two tries. Pico Link is on {now} again.", UsbClassStatus::class_name(UsbClassStatus::other(active)))
         };

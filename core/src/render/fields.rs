@@ -356,7 +356,7 @@ impl FieldList {
     }
 
     /// [`Self::with_help`] for a lookup that needs live state (the USB audio
-    /// page has a Hi-res block only when the image offers it).
+    /// page has a 96 kHz audio block only when the image has the setting).
     #[must_use]
     pub fn with_help_dyn(mut self, lookup: DynHelpLookup) -> Self {
         self.help_dyn = Some(lookup);
