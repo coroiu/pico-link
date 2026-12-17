@@ -2809,7 +2809,8 @@ _Static_assert(
 );
 // Bead pico-link-f1rf.16.2: the same budget with the interpolator as the active converter
 // (48 kHz host into a 96 kHz LDAC codec). The two converters are exclusive, so each gets
-// its own assert rather than a sum.
+// its own assert rather than a sum. Worst real combination: 2000 (cap) + 2000 (LDAC) +
+// 300 (DSP) + 500 (interp48, see interp48.h; measured window max 379) = 4800 < 5000.
 _Static_assert(
     PL_A2DP_CORE1_FILL_BUDGET_US + PL_A2DP_WORST_CASE_ENCODE_US_MAX + PL_DSP_WORST_CASE_US + PL_A2DP_INTERP_WORST_CASE_US <
         PL_A2DP_QUIESCE_TIMEOUT_US,

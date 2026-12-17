@@ -42,7 +42,8 @@
 // inflation is IRQ preemption on core1 plus SRAM-bank contention: measured
 // window max 475 us over 6 min on a Pico 2 W. 600 us = 3.3x the compute and
 // 1.26x the worst observed; a flash/XIP miss is not a term here. The old
-// 250 us was a compute-only estimate that ignored preemption.
+// 250 us was a compute-only estimate that ignored preemption. Re-measured in
+// f1rf.16.13 (H5b, 2026-12-17, SBC host 96): mean 185 us, window max 315-468 us.
 #define PL_DECIM96_WORST_CASE_US 600u
 
 typedef struct {
