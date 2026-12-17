@@ -718,7 +718,7 @@ static inline uint32_t pl_ble_rtt_pct(const pl_ble_rtt_t *r, uint32_t pct) {
 
 // --- 6. authorisation window and link watchdog (bead pico-link-l838.4) --------------
 //
-// Design section 5: new bonds are accepted only while a 60 s "Allow a phone" window
+// Design section 5: new bonds are accepted only while a 60 s pre-approval window (host op 28)
 // is open, at most PL_BLE_PHONE_MAX phones, and the window closes after the first
 // bond. l838.3 review (I1): no link may sit in the radio unauthorised, so a link
 // that is not encrypted AND bonded within a few seconds is dropped, a declined
@@ -758,7 +758,7 @@ static inline bool pl_ble_window_tick(pl_ble_window_t *w, uint64_t now_us) {
     return false;
 }
 
-// "Allow a phone" is refused with every slot taken: no silent eviction.
+// A pre-approval window is refused with every slot taken: no silent eviction.
 static inline bool pl_ble_can_open_window(uint8_t bonded_count) {
     return bonded_count < PL_BLE_PHONE_MAX;
 }

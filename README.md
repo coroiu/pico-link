@@ -199,8 +199,8 @@ The **BOOTSEL** button also works as a control button while the dongle runs:
 
 | Button | Default |
 |--------|---------|
-| Press | Play / pause |
-| Double press | Voice mode (headset microphone) on or off |
+| Press | Voice mode (headset microphone) on or off |
+| Double press | Play / pause |
 | Hold for 1 s | Pair new headphones |
 
 You can change all three on the web companion's Dongle page. The other choices

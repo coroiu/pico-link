@@ -252,10 +252,10 @@ fn emit_backup_full_8_and_8() {
         .map(|i| PairedDevice { addr: addr(i as u8), name: std::format!("Buds {i}"), mru_seq: 100 - i as u32, codec_id: 0, codecs: 0, ldac_quality: 1 + (i as u8 % 4), preset_id: 1 + i as u16, bonded: true })
         .collect();
     let bytes = encode_backup(&source(&presets, &paired));
-    // Fourteen short of the cap: "Audio warnings" is Off (key 7 absent), the
-    // button map is the default (key 8), the class is unknown (key 9) and
-    // "Hide USB audio" is Off (key 10).
-    assert_eq!(bytes.len(), BACKUP_MAX_LEN - 14);
+    // Nine short of the cap: "Audio warnings" is Off (key 7 absent), the class
+    // is unknown (key 9) and "Hide USB audio" is Off (key 10). The button map
+    // (key 8) is always written.
+    assert_eq!(bytes.len(), BACKUP_MAX_LEN - 9);
     emit("backup-full-8-and-8", &bytes);
 }
 

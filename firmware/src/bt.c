@@ -2810,8 +2810,8 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             break;
         }
         case PL_COMMAND_TAG_PHONE_ALLOW:
-            // Bead pico-link-l838.4: HOST_OP 28 or the "Allow a phone" button
-            // action. BTstack's context owns the window; this leaves a request.
+            // Bead pico-link-l838.4: HOST_OP 28 (pre-approval window).
+            // BTstack's context owns the window; this leaves a request.
 #if PL_BLE_CONTROL
             pl_log("BT: PL_CMD_PHONE_ALLOW\r\n");
             pl_ble_control_request_allow();

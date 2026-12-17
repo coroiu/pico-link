@@ -34,8 +34,8 @@ pub enum ButtonAction {
     ConnectToggle = 5,
     NextDevice = 6,
     LdacQualityCycle = 7,
-    /// Open the BLE "Allow a phone" window (bead `pico-link-l838.4`).
-    AllowPhone = 8,
+    // 8: reserved (was "Allow a phone"; never shipped as a default). It decodes
+    // as `None`, so a stored or restored 8 loses the binding instead of the map.
 }
 
 impl ButtonAction {
@@ -51,7 +51,7 @@ impl ButtonAction {
             5 => Self::ConnectToggle,
             6 => Self::NextDevice,
             7 => Self::LdacQualityCycle,
-            8 => Self::AllowPhone,
+            8 => Self::None,
             _ => return None,
         })
     }
@@ -72,7 +72,7 @@ pub struct ButtonMap {
 
 impl Default for ButtonMap {
     fn default() -> Self {
-        Self { single: ButtonAction::PlayPause, double: ButtonAction::VoiceToggle, hold: ButtonAction::PairNew }
+        Self { single: ButtonAction::VoiceToggle, double: ButtonAction::PlayPause, hold: ButtonAction::PairNew }
     }
 }
 
@@ -344,18 +344,7 @@ impl App {
             ButtonAction::ConnectToggle => self.button_connect_toggle(),
             ButtonAction::NextDevice => self.button_next_device(),
             ButtonAction::LdacQualityCycle => self.button_cycle_ldac_quality(),
-            ButtonAction::AllowPhone => self.button_allow_phone(),
         }
-    }
-
-    /// Unavailable without BLE control or with every phone slot taken; the Reject
-    /// cue is the answer. A press while the window is open just re-opens it.
-    fn button_allow_phone(&mut self) -> Outcome {
-        if !self.can_allow_phone() {
-            return Outcome::Unavailable;
-        }
-        self.commands.borrow_mut().push_back(Command::PhoneAllow);
-        Outcome::Done
     }
 
     fn button_media_key(&mut self, usage: u16, usb_mounted: bool) -> Outcome {

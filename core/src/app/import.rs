@@ -220,7 +220,7 @@ fn settings_changed(image: &BackupImage, s: &ImportSettingsState) -> u8 {
         image.brightness.is_some_and(|v| v != s.brightness),
         image.audio_warnings != s.audio_warnings,
         image.usb_hide != s.usb_hide,
-        image.button_map != s.button_map,
+        image.button_map.is_some_and(|v| v != s.button_map),
         image.usb_class.is_some_and(|v| v != s.usb_class),
     ];
     small(changed.iter().filter(|c| **c).count())
@@ -362,7 +362,7 @@ pub(crate) fn apply_import(plan: &ImportPlan, settings: &ImportSettingsState, pr
         brightness: plan.image.brightness.filter(|v| *v != settings.brightness),
         audio_warnings: Some(plan.image.audio_warnings).filter(|v| *v != settings.audio_warnings),
         usb_hide: Some(plan.image.usb_hide).filter(|v| *v != settings.usb_hide),
-        button_map: Some(plan.image.button_map).filter(|v| *v != settings.button_map),
+        button_map: plan.image.button_map.filter(|v| *v != settings.button_map),
         usb_class: plan.image.usb_class.filter(|v| *v != settings.usb_class),
         effect_writes,
         device_writes,
@@ -621,14 +621,14 @@ mod tests {
         assert_eq!(decode_backup(&bad), Err(BackupError::InvalidSetting(KEY_USB_HIDE)));
     }
 
-    /// The hardware-button map round-trips as key 8; an image without the key
-    /// restores the default, and an unknown action id fails the decode.
+    /// The hardware-button map round-trips as key 8 and is always written (even
+    /// at the default). An image without the key leaves the map unchanged, and
+    /// an unknown action id fails the decode.
     #[test]
-    fn button_map_round_trips_and_an_absent_key_means_the_default() {
+    fn button_map_round_trips_is_always_written_and_an_absent_key_changes_nothing() {
         use super::super::backup::{decode_backup, BackupError, KEY_BUTTON_MAP};
         let (presets, paired) = source();
         let custom = ButtonMap::from_wire([2, 0, 6]);
-        let default_image = image(&presets, &paired);
         let s = settings_a();
         let with_map = |map| {
             encode_backup(&BackupSource {
@@ -646,15 +646,31 @@ mod tests {
                 paired: &paired,
             })
         };
-        assert_eq!(with_map(ButtonMap::default()).len() + 5, with_map(custom).len(), "written only when not the default");
-        for (bytes, expected) in [(with_map(custom), custom), (default_image, ButtonMap::default())] {
-            let other = if expected == custom { ButtonMap::default() } else { custom };
+        assert_eq!(with_map(ButtonMap::default()).len(), with_map(custom).len(), "written even at the default");
+        assert_eq!(decode_backup(&with_map(ButtonMap::default())).unwrap().button_map, Some(ButtonMap::default()));
+        for map in [custom, ButtonMap::default()] {
+            let other = if map == custom { ButtonMap::default() } else { custom };
             let dest_state = ImportSettingsState { button_map: other, ..settings_a() };
-            let plan = plan_import(&bytes, &dest(dest_state, &presets, &paired)).unwrap();
+            let plan = plan_import(&with_map(map), &dest(dest_state, &presets, &paired)).unwrap();
             assert_eq!(plan.settings_changed, 1);
             let applied = apply_import(&plan, &dest_state, &mut PresetStore::new(), &[]).unwrap();
-            assert_eq!(applied.button_map, Some(expected));
+            assert_eq!(applied.button_map, Some(map));
         }
+
+        // An older image that omits key 8 must leave the destination's map alone.
+        let mut old = with_map(custom);
+        let at = old.windows(5).position(|w| w == [KEY_BUTTON_MAP, 3, 2, 0, 6]).unwrap();
+        // Rewrite the key id to an unused one so the decoder skips it as unknown.
+        old[at] = 200;
+        old[8..12].fill(0);
+        let crc = super::super::backup::crc32(&old);
+        old[8..12].copy_from_slice(&crc.to_le_bytes());
+        assert_eq!(decode_backup(&old).unwrap().button_map, None);
+        let dest_state = ImportSettingsState { button_map: custom, ..settings_a() };
+        let plan = plan_import(&old, &dest(dest_state, &presets, &paired)).unwrap();
+        assert_eq!(plan.settings_changed, 0, "an absent key is not a difference");
+        let applied = apply_import(&plan, &dest_state, &mut PresetStore::new(), &[]).unwrap();
+        assert_eq!(applied.button_map, None, "the map is left unchanged");
 
         let mut bad = with_map(custom);
         let at = bad.windows(5).position(|w| w == [KEY_BUTTON_MAP, 3, 2, 0, 6]).unwrap();

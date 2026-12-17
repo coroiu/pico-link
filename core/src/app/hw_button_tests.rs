@@ -175,10 +175,14 @@ fn a_press_after_an_unsampled_gap_is_two_presses_not_a_double() {
 
 #[test]
 fn defaults_and_wire_ids() {
-    assert_eq!(ButtonMap::default().to_wire(), [1, 3, 4]);
-    for id in 0..=8 {
+    assert_eq!(ButtonMap::default().to_wire(), [3, 1, 4]);
+    for id in 0..=7 {
         assert_eq!(ButtonAction::try_from_wire(id).map(ButtonAction::to_wire), Some(id));
     }
+    // 8 is reserved (was "Allow a phone"): it decodes as None in both decoders.
+    assert_eq!(ButtonAction::try_from_wire(8), Some(ButtonAction::None));
+    assert_eq!(ButtonMap::from_wire([8, 1, 4]).to_wire(), [0, 1, 4]);
+    assert_eq!(ButtonMap::try_from_wire([8, 1, 4]).map(ButtonMap::to_wire), Some([0, 1, 4]));
     assert_eq!(ButtonMap::from_wire([9, 7, 255]).to_wire(), [0, 7, 0]);
     assert_eq!(ButtonMap::try_from_wire([1, 9, 1]), None);
 }
@@ -204,6 +208,7 @@ fn an_unmapped_gesture_does_nothing() {
 #[test]
 fn media_keys_need_a_mounted_host() {
     let mut rig = Rig::new();
+    rig.map(ButtonAction::PlayPause);
     rig.single();
     assert_eq!(rig.commands(), vec![Command::HostMediaKey { usage: MEDIA_USAGE_PLAY_PAUSE }]);
     assert_eq!(rig.cue(), Some(LedCue::Ack(Gesture::Single)));
@@ -223,25 +228,25 @@ fn media_keys_need_a_mounted_host() {
 #[test]
 fn voice_toggles_like_the_screen_button_and_rejects_when_it_cannot() {
     let mut rig = Rig::with_paired(&[A]);
-    rig.double();
+    rig.single();
     assert_eq!(rig.cue(), Some(LedCue::Reject), "no voice on this board");
 
     rig.connected(A);
     rig.app.handle_event(Event::VoiceStateChanged(VoiceState::Off));
-    rig.double();
+    rig.single();
     assert_eq!(rig.commands(), vec![Command::SetVoiceMode { on: true }]);
-    assert_eq!(rig.cue(), Some(LedCue::Ack(Gesture::Double)));
-    rig.double();
+    assert_eq!(rig.cue(), Some(LedCue::Ack(Gesture::Single)));
+    rig.single();
     assert_eq!(rig.commands(), vec![], "a switch is in progress");
     assert_eq!(rig.cue(), Some(LedCue::Reject));
 
     rig.app.handle_event(Event::VoiceStateChanged(VoiceState::On(VoiceCodec::Msbc)));
     assert_eq!(rig.app.led_base(), LedBase::Voice);
-    rig.double();
+    rig.single();
     assert_eq!(rig.commands(), vec![Command::SetVoiceMode { on: false }]);
 
     rig.app.handle_event(Event::VoiceStateChanged(VoiceState::Unavailable(VoiceUnavailable::Headset)));
-    rig.double();
+    rig.single();
     assert_eq!(rig.cue(), Some(LedCue::Reject));
 }
 
@@ -505,7 +510,7 @@ fn library_carries_the_map_as_a_tail_and_bumps_its_rev() {
     let n = app.library_snapshot(&mut buf);
     assert_eq!(u16::from_le_bytes([buf[2], buf[3]]) as usize, n, "len covers the tail");
     // No devices: only the two global settings follow the map.
-    assert_eq!(&buf[n - 5..n - 2], &[1, 3, 4]);
+    assert_eq!(&buf[n - 5..n - 2], &[3, 1, 4]);
     let rev = u16::from_le_bytes([buf[4], buf[5]]);
 
     app.handle_event(Event::ButtonMapLoaded { single: 2, double: 0, hold: 7 });

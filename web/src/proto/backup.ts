@@ -30,6 +30,8 @@ const KEY_SCREENSAVER = 6;
 /** "Audio warnings", present only when On. */
 const KEY_AUDIO_WARNINGS = 7;
 /** The committed USB audio class (1 UAC1, 2 UAC2); a restore applies it as a trial. Absent from older images. */
+/** Hardware button map `[single, double, hold]`; always written, read here only so it is not counted unknown. */
+const KEY_BUTTON_MAP = 8;
 const KEY_USB_CLASS = 9;
 /** "Hide USB audio": one byte `1`, written only when On (bead pico-link-dag6.6). */
 const KEY_USB_HIDE = 10;
@@ -239,6 +241,9 @@ function decodeSettings(p: Uint8Array, img: BackupImage): void {
       case KEY_USB_HIDE:
         if (value.length < 1) throw new BackupDecodeError("malformed", "empty usb_hide setting");
         img.usbHide = value[0]!;
+        break;
+      case KEY_BUTTON_MAP:
+        if (value.length < 3) throw new BackupDecodeError("malformed", "button map too short");
         break;
       case KEY_USB_CLASS:
         if (value.length < 1) throw new BackupDecodeError("malformed", "empty usb_class setting");
