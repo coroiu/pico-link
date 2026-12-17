@@ -3130,11 +3130,14 @@ static bool s_start_pending;
 static volatile uint8_t s_rate_reprime;
 static volatile uint64_t s_rate_apply_us;        // apply start, for the gap
 static volatile bool s_rate_report_pending;      // a switch finished; the service logs it
-static volatile uint32_t s_rate_report_gap_ms;
+static volatile uint32_t s_rate_report_idle_ms;  // apply -> first post-switch USB packet
+static volatile uint32_t s_rate_report_prime_ms; // first packet -> primed
+static volatile uint64_t s_rate_first_pkt_us;    // 0 = no packet seen since the apply
+static volatile uint32_t s_rate_apply_pkts;      // pl_usb_audio_packet_count() at the apply
 static volatile uint32_t s_rate_reprime_timeouts; // re-prime gave up waiting for fill (host silent)
-// Past this the re-prime stops waiting and re-arms anyway, so a host that went quiet right
-// after the switch ends in the ordinary starved/auto-pause path instead of a parked core1.
-#define PL_A2DP_RATE_REPRIME_TIMEOUT_US 1000000u
+// Past PL_A2DP_RATE_REPRIME_TIMEOUT_US (rate_switch_logic.h) the re-prime stops waiting and
+// re-arms anyway, so a host that went quiet right after the switch ends in the ordinary
+// starved/auto-pause path instead of a parked core1.
 
 static const char *pl_a2dp_rate_path_name(pl_rate_path_t p) {
     switch (p) {
@@ -3190,7 +3193,10 @@ static void pl_a2dp_apply_ring_rate(uint32_t hz) {
     s_ctx.last_packet_count = pl_usb_audio_packet_count();
     s_ctx.last_packet_change_us = time_us_64();
     s_rate_apply_us = t0;
-    s_rate_report_gap_ms = 0;
+    s_rate_report_idle_ms = 0;
+    s_rate_report_prime_ms = 0;
+    s_rate_apply_pkts = s_ctx.last_packet_count;
+    s_rate_first_pkt_us = 0;
     if (live) {
         s_rate_reprime = 2; // last: the media tick may now re-arm core1 once the ring has refilled
     } else {
@@ -3208,7 +3214,7 @@ void pl_a2dp_rate_service(void) {
     }
     if (s_rate_report_pending) {
         s_rate_report_pending = false;
-        pl_usb_audio_rate_note_gap(s_rate_report_gap_ms);
+        pl_usb_audio_rate_note_gap(s_rate_report_idle_ms, s_rate_report_prime_ms);
         pl_a2dp_rate_log("switch");
     }
 }
@@ -3218,11 +3224,13 @@ void pl_a2dp_rate_log(const char *why) {
     pl_usb_audio_rate_stats(&st);
     pl_log(
         "a2dp: ratesw %s ring=%lu codec=%lu path=%s switches=%lu same=%lu rejected=%lu drops=%lu gap_ms=%lu max_gap_ms=%lu "
+        "host_idle_ms=%lu max_host_idle_ms=%lu fw_prime_ms=%lu max_fw_prime_ms=%lu "
         "reprime=%u reprime_timeouts=%lu rate_mismatch=%lu\r\n",
         why, (unsigned long)pl_pcm_rate_hz(), (unsigned long)pl_a2dp_codec_rate_or_default(),
         pl_a2dp_rate_path_name(pl_rate_path(pl_pcm_rate_hz(), pl_a2dp_codec_rate_or_default())), (unsigned long)st.switches,
         (unsigned long)st.same_rate, (unsigned long)st.rejected, (unsigned long)st.drops, (unsigned long)st.last_gap_ms,
-        (unsigned long)st.max_gap_ms, (unsigned)s_rate_reprime, (unsigned long)s_rate_reprime_timeouts,
+        (unsigned long)st.max_gap_ms, (unsigned long)st.last_host_idle_ms, (unsigned long)st.max_host_idle_ms,
+        (unsigned long)st.last_fw_prime_ms, (unsigned long)st.max_fw_prime_ms, (unsigned)s_rate_reprime, (unsigned long)s_rate_reprime_timeouts,
         (unsigned long)st.rate_mismatch
     );
 }
@@ -3312,18 +3320,24 @@ static void pl_a2dp_media_timer_handler(btstack_timer_source_t *ts) {
     }
 
     // Bead pico-link-f1rf.16.2: after a host rate switch core1 is parked until the ring is
-    // back at the priming cushion (the ~30 ms gap), then re-armed exactly as a fresh stream
+    // back at the priming cushion (the 30 ms cushion; the host's own stream restart before it is host-owned), then re-armed exactly as a fresh stream
     // start does: credit zeroed, outstanding trim cancelled. No pl_log here (IRQ context):
     // the superloop reports through s_rate_report_*.
     if (s_rate_reprime == 2) {
         const bool primed = pl_pcm_fill_bytes() >= s_ctx.priming_target_bytes;
+        if (s_rate_first_pkt_us == 0u && pl_usb_audio_packet_count() != s_rate_apply_pkts) {
+            s_rate_first_pkt_us = pbv_now_us;
+        }
         const bool gave_up = (pbv_now_us - s_rate_apply_us) > PL_A2DP_RATE_REPRIME_TIMEOUT_US;
         if (primed || gave_up) {
             s_rate_reprime = 0;
             if (gave_up && !primed) {
                 s_rate_reprime_timeouts++;
             }
-            s_rate_report_gap_ms = (uint32_t)((pbv_now_us - s_rate_apply_us) / 1000u);
+            // No packet ever seen (give-up): the whole wait is host idle.
+            const uint64_t first = (s_rate_first_pkt_us != 0u) ? s_rate_first_pkt_us : pbv_now_us;
+            s_rate_report_idle_ms = (uint32_t)((first - s_rate_apply_us) / 1000u);
+            s_rate_report_prime_ms = (uint32_t)((pbv_now_us - first) / 1000u);
             s_rate_report_pending = true;
 #ifdef PL_ENCODER_ON_CORE1
             pl_a2dp_core1_arm_running();

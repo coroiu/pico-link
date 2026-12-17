@@ -64,9 +64,14 @@ int main(void) {
     assert(pl_rate_sw_take(&sw, &seq) == 0);
     assert(!pl_rate_sw_switching(&sw) && sw.switches == before);
 
-    pl_rate_sw_note_gap(&sw, 31);
-    pl_rate_sw_note_gap(&sw, 12);
-    assert(sw.last_gap_ms == 12 && sw.max_gap_ms == 31);
+    pl_rate_sw_note_gap(&sw, 800, 31);
+    pl_rate_sw_note_gap(&sw, 400, 12);
+    assert(sw.last_gap_ms == 412 && sw.max_gap_ms == 831);
+    assert(sw.last_host_idle_ms == 400 && sw.max_host_idle_ms == 800);
+    assert(sw.last_fw_prime_ms == 12 && sw.max_fw_prime_ms == 31);
+    // The give-up timeout must clear the measured macOS restart (0.8 s) with wide margin.
+    assert(PL_A2DP_RATE_REPRIME_TIMEOUT_US == 3000000u);
+    assert(PL_A2DP_RATE_REPRIME_TIMEOUT_US > 3u * 844000u);
 
     // ---- the real pcm_ring changing rate while live ----
     assert(pl_pcm_rate_hz() == 48000 && pl_pcm_capacity_bytes() == PL_PCM_RING_CAPACITY_48K);

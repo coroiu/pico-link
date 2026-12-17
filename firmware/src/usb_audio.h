@@ -57,7 +57,7 @@ bool pl_usb_audio_host_rate_changed(uint32_t hz);
 uint32_t pl_usb_audio_rate_take(uint32_t *seq);
 void pl_usb_audio_rate_done(uint32_t seq, uint32_t hz);
 // A switch finished re-priming `gap_ms` after its latch (a2dp.c).
-void pl_usb_audio_rate_note_gap(uint32_t gap_ms);
+void pl_usb_audio_rate_note_gap(uint32_t host_idle_ms, uint32_t fw_prime_ms);
 
 typedef struct {
     uint32_t switches;    // rate changes applied since boot
@@ -66,6 +66,10 @@ typedef struct {
     uint32_t drops;       // USB packets dropped while a switch was pending
     uint32_t last_gap_ms; // latch -> re-primed, last switch
     uint32_t max_gap_ms;
+    uint32_t last_host_idle_ms; // apply -> first post-switch packet (host-owned)
+    uint32_t max_host_idle_ms;
+    uint32_t last_fw_prime_ms; // first packet -> primed (firmware)
+    uint32_t max_fw_prime_ms;
     uint32_t rate_mismatch; // packets whose size says the other rate than the ring (f1rf.16.3)
     bool switching;
 } pl_usb_audio_rate_stats_t;

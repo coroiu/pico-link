@@ -94,7 +94,7 @@ rate only moves the converter in front of it.**
   next superloop: `pl_a2dp_core1_quiesce_and_wait` (a2dp.c:2734), IRQ off,
   `pl_pcm_set_rate_hz(new)` (pcm_ring.c:68-77, drop its boot-only contract),
   reset converter history, drain servo, host_clock_ref; IRQ on; A2DP to PRIMING
-  with the flush accounting (a2dp.c ~5144). One ~30 ms gap; AVDTP stays open.
+  with the flush accounting (a2dp.c ~5144). The firmware's own part is the re-prime cushion (30 ms of audio, a few ms of work); the host's stream restart before it (alt 0 idle, then PCM again) is host-owned and measured about 0.8 s on macOS (H5b), so the audible gap is ~0.8 s there, not ~30 ms. The log reports `host_idle_ms` and `fw_prime_ms` separately (`gap_ms` is their sum). Re-prime give-up is 3 s (host went away). AVDTP stays open.
 - Every consumer of `pl_pcm_rate_hz()` / `pl_pcm_bytes_per_ms()` reads it live
   (fault.c, usb_audio.c short-packet count, drain_servo, host_clock_ref,
   voice_dsp). main.c:613 sets 48000 at every boot.

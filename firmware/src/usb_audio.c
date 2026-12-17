@@ -510,8 +510,8 @@ void pl_usb_audio_rate_done(uint32_t seq, uint32_t hz) {
     pl_rate_sw_done(&s_rate_sw, seq, hz);
 }
 
-void pl_usb_audio_rate_note_gap(uint32_t gap_ms) {
-    pl_rate_sw_note_gap(&s_rate_sw, gap_ms);
+void pl_usb_audio_rate_note_gap(uint32_t host_idle_ms, uint32_t fw_prime_ms) {
+    pl_rate_sw_note_gap(&s_rate_sw, host_idle_ms, fw_prime_ms);
 }
 
 void pl_usb_audio_rate_stats(pl_usb_audio_rate_stats_t *out) {
@@ -521,6 +521,10 @@ void pl_usb_audio_rate_stats(pl_usb_audio_rate_stats_t *out) {
     out->drops = s_rate_sw.drops;
     out->last_gap_ms = s_rate_sw.last_gap_ms;
     out->max_gap_ms = s_rate_sw.max_gap_ms;
+    out->last_host_idle_ms = s_rate_sw.last_host_idle_ms;
+    out->max_host_idle_ms = s_rate_sw.max_host_idle_ms;
+    out->last_fw_prime_ms = s_rate_sw.last_fw_prime_ms;
+    out->max_fw_prime_ms = s_rate_sw.max_fw_prime_ms;
     out->rate_mismatch = s_rate_mismatch;
     out->switching = pl_rate_sw_switching(&s_rate_sw);
 }
