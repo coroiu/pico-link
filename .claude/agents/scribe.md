@@ -7,6 +7,7 @@ tools:
   - Write
   - Edit
   - Glob
+  - Bash
 ---
 
 # Scribe: "Penny"
