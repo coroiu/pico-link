@@ -424,6 +424,44 @@ static void ble_approval_marker_roundtrip(void) {
     assert(pl_persist_ble_approval_migrated());
 }
 
+// Bead pico-link-l838.22.18: PL:S:17, the LRU order of the approved phones' bond slots.
+// Round trip, cap on load, n > 6 refused, a CRC or version failure reads as no order,
+// and the record survives a re-init (reboot).
+static void ble_phone_lru_roundtrip(void) {
+    pl_persist_init();
+    uint8_t out[8];
+    assert(PL_PERSIST_INDEX_BLE_PHONE_LRU == 17u);
+    assert(pl_persist_ble_phone_lru_load(out, sizeof(out)) == 0 && "absent = no order");
+    const uint8_t order[4] = {3, 0, 2, 1};
+    assert(pl_persist_ble_phone_lru_store(order, 4));
+    memset(out, 0xEE, sizeof(out));
+    assert(pl_persist_ble_phone_lru_load(out, sizeof(out)) == 4);
+    assert(memcmp(out, order, 4) == 0);
+    assert(out[4] == 0xEE && "load writes only n bytes");
+    assert(pl_persist_ble_phone_lru_load(out, 2) == 2 && out[0] == 3 && out[1] == 0 && "cap limits the copy");
+    const uint8_t seven[7] = {0, 1, 2, 3, 4, 5, 6};
+    assert(!pl_persist_ble_phone_lru_store(seven, 7) && "n > 6 refused");
+    assert(pl_persist_ble_phone_lru_load(out, sizeof(out)) == 4 && "a refused store leaves the old record");
+    const uint8_t six[6] = {5, 4, 3, 2, 1, 0};
+    assert(pl_persist_ble_phone_lru_store(six, 6));
+    assert(pl_persist_ble_phone_lru_load(out, sizeof(out)) == 6 && memcmp(out, six, 6) == 0);
+    pl_persist_init(); // reboot
+    assert(pl_persist_ble_phone_lru_load(out, sizeof(out)) == 6 && memcmp(out, six, 6) == 0);
+    fake_tag_t *t = fake_find(TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_BLE_PHONE_LRU));
+    assert(t && t->len == 10);
+    uint8_t good[10];
+    memcpy(good, t->data, 10);
+    for (int field = 0; field < 3; field++) { // 0: version, 1: an order byte (CRC covers it), 2: CRC
+        uint8_t bad[10];
+        memcpy(bad, good, 10);
+        bad[field == 0 ? 0 : field == 1 ? 3 : 8] ^= 0x40;
+        fake_store(NULL, TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_BLE_PHONE_LRU), bad, 10);
+        assert(pl_persist_ble_phone_lru_load(out, sizeof(out)) == 0);
+    }
+    fake_store(NULL, TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_BLE_PHONE_LRU), good, 10);
+    assert(pl_persist_ble_phone_lru_load(out, sizeof(out)) == 6);
+}
+
 // pico-link-2tc2.13: the codec pin and the supported set outlive a reboot,
 // including a set noted before the device had a record.
 static void codec_choice_survives_reboot(void) {
@@ -934,6 +972,7 @@ int main(void) {
     run("phone control survives reboot and defaults on", phone_control_survives_reboot_and_defaults_on);
     run("phone control: a bad record reads on and is kept", phone_control_bad_record_reads_on_and_is_kept);
     run("ble approval marker PL:S:16 round trip", ble_approval_marker_roundtrip);
+    run("ble phone LRU PL:S:17 round trip", ble_phone_lru_roundtrip);
     run("codec_choice_survives_reboot", codec_choice_survives_reboot);
     run("noted_codecs_held_per_device", noted_codecs_held_per_device);
     run("forget_clears_noted_codecs", forget_clears_noted_codecs);

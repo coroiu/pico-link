@@ -1,12 +1,12 @@
 // Dev-only (`import.meta.env.DEV`): `?fake=1&nosession=1&pair=<stage>` shows the pairing dialog in a stage, scripted, so each
 // can be seen and screenshot without a dongle (bead pico-link-l838.22.13). Add `&dongle=screen` for a board with a screen
-// (default: the button-only Pico 2 W). Stages: connecting phone ask waiting timeout declined cancelled cooldown full off
+// (default: the button-only Pico 2 W). Stages: connecting phone ask waiting timeout declined cancelled cooldown off
 // dropped done. `done` plays ask -> waiting -> approved (the dialog goes).
 import { createStore } from "../session/store";
 import type { PairingController } from "../session/pairing";
 import type { PairStage, PairView } from "../transport/approval";
 
-export const PAIR_DEMOS = ["connecting", "phone", "ask", "waiting", "timeout", "declined", "cancelled", "cooldown", "full", "off", "dropped", "done"] as const;
+export const PAIR_DEMOS = ["connecting", "phone", "ask", "waiting", "timeout", "declined", "cancelled", "cooldown", "off", "dropped", "done"] as const;
 export type PairDemo = (typeof PAIR_DEMOS)[number];
 
 export function parsePairDemo(value: string | null): PairDemo | null {

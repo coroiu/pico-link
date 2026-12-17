@@ -58,7 +58,7 @@ describe("approval status reply", () => {
     expect(s).toMatchObject({ state: "pending", headless: true, remainingMs: 12_345, cooldownS: 61 });
     expect(viewOf(s, false)).toEqual({ stage: "waiting", headless: true, secondsLeft: 13, cooldownS: null });
     const stage = (st: ApprovalState, cancelled = false) => viewOf(decodeApprovalStatus(reply(st))!, cancelled)?.stage ?? null;
-    expect([stage("approved"), stage("idle"), stage("idle", true), stage("declined"), stage("timedOut"), stage("cooldown"), stage("off"), stage("full")]).toEqual([null, "ask", "cancelled", "declined", "timedOut", "cooldown", "off", "full"]);
+    expect([stage("approved"), stage("idle"), stage("idle", true), stage("declined"), stage("timedOut"), stage("cooldown"), stage("off"), stage("full")]).toEqual([null, "ask", "cancelled", "declined", "timedOut", "cooldown", "off", "ask"]);
   });
   it("cooldown seconds are null when the dongle does not say", () => {
     expect(viewOf(decodeApprovalStatus(reply("cooldown"))!, false)!.cooldownS).toBeNull();
@@ -130,7 +130,6 @@ describe("approval flow", () => {
     ["declined", "declined"],
     ["timedOut", "timedOut"],
     ["cooldown", "cooldown"],
-    ["full", "full"],
     ["off", "off"],
   ] as const)("state %s shows its stage", async (state, stage) => {
     const { transport, dongle, views } = setup({ first: state, knownBonded: true });

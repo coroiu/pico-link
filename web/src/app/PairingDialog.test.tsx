@@ -28,7 +28,6 @@ describe("PairingDialog", () => {
     ["timedOut", {}, "Time ran out", "Ask again", "Close"],
     ["cancelled", {}, "Request cancelled", "Ask again", "Close"],
     ["cooldown", { cooldownS: 30 }, "The dongle isn't taking new phones right now", null, "Close"],
-    ["full", {}, "The dongle is full", null, "Close"],
     ["off", {}, "Phone control is off", null, "Close"],
     ["dropped", {}, "The dongle closed the connection", "Connect again", "Close"],
   ] as const)("stage %s: title and buttons", (stage, o, title, primary, secondary) => {

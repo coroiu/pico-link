@@ -12,7 +12,7 @@ export const DONGLE_COPY = {
   lightIdle: "On with a brief blink: connected, idle",
   lightSlow: "Slow blink: no headphones connected",
   lightFast: "Fast blink: pairing or connecting",
-  lightPhone: "Very fast blink: a phone is asking to pair. Press the button to give it access.",
+  lightPhone: "Very fast blink: a phone is asking for access. Press the button to give it access.",
   lightVoice: "On with a double blink: microphone live",
   lightCue: "After a button press it flickers to confirm, or three times quickly if that action is not possible right now.",
   audioSection: "Audio",

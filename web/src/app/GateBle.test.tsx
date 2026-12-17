@@ -34,7 +34,6 @@ describe("bleIssueNote copy", () => {
     expect(bleIssueNote({ kind: "declined", headless: false })).toBe("The dongle didn't give this phone access. Try again, and choose Allow within 15 seconds.");
     expect(bleIssueNote({ kind: "phoneControlOff", headless: true })).toBe("Phone control is off, so this phone disconnected. Turn it on from a computer over USB.");
     expect(bleIssueNote({ kind: "phoneControlOff", headless: false })).toBe("Phone control is off, so this phone disconnected. Turn it on in the dongle's Settings or from a computer over USB.");
-    expect(bleIssueNote({ kind: "needsAllow", reason: "full" })).toBe("The dongle already has 4 phones paired. Forget one first.");
     expect(bleIssueNote({ kind: "security" })).toBe("Pairing with the dongle did not finish. Try again and accept the pairing request if one appears.");
     expect(bleIssueNote({ kind: "incompatible" })).toBe("This page and the dongle's Bluetooth control do not match. Update the dongle over USB.");
     expect(bleIssueNote({ kind: "failed" })).toBe("Could not reach the dongle over Bluetooth. Is it powered and in range?");

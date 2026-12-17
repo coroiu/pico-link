@@ -25,7 +25,6 @@ describe("the Bluetooth connect screen for phone-initiated pairing (?bleGate= de
     ["declinedScreen", "The dongle didn't give this phone access. Try again, and choose Allow within 15 seconds."],
     ["closed", "The dongle isn't taking new phones right now. Wait a minute or more, then try again."],
     ["oldfw", "This dongle's firmware is too old to pair from a phone. Update it over USB."],
-    ["full", "The dongle already has 4 phones paired. Forget one first."],
     ["off", "Phone control is off, so this phone disconnected. Turn it on from a computer over USB."],
     ["offScreen", "Phone control is off, so this phone disconnected. Turn it on in the dongle's Settings or from a computer over USB."],
   ])("outcome note (%s)", async (gate, text) => {

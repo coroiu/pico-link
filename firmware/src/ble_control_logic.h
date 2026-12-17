@@ -25,6 +25,8 @@
 
 #define PL_BLE_PROTO 1
 // Phones that may be APPROVED (l838.22.17). The bond table holds more: see PL_BLE_BOND_TABLE.
+// A fifth phone is never refused (l838.22.18): when its owner approves it, the approved phone
+// used longest ago is removed first (pl_ble_lru_*), so the owner is never locked out.
 #define PL_BLE_PHONE_MAX 4
 // le_device_db entries (btstack_config.h NVM_NUM_DEVICE_DB_ENTRIES, pinned by a static
 // assert in ble_control.c): PL_BLE_PHONE_MAX approved + at most one unapproved + one
@@ -298,7 +300,7 @@ static inline bool pl_ble_tx_expired(const pl_ble_tx_t *tx, uint64_t now_us) {
 #define PL_BLE_HELLO_LEN 8
 #define PL_BLE_HELLO_BONDED (1u << 0)      // this link is encrypted and bonded
 #define PL_BLE_HELLO_WINDOW_OPEN (1u << 1) // a phone may be added now (l838.4)
-#define PL_BLE_HELLO_SLOTS_FULL (1u << 2)  // PL_BLE_PHONE_MAX phones are bonded
+#define PL_BLE_HELLO_SLOTS_FULL (1u << 2)  // PL_BLE_PHONE_MAX phones approved (informational since l838.22.18: a new phone replaces the oldest)
 #define PL_BLE_HELLO_SLOWED (1u << 3)      // link held at the audio interval (br0j)
 // l838.22.3 (phone-initiated pairing, design 2026-12-17 4.5):
 #define PL_BLE_HELLO_CONFIRM_OK (1u << 4)      // a new phone can pair now with a confirm on the dongle
@@ -805,10 +807,113 @@ static inline bool pl_ble_window_tick(pl_ble_window_t *w, uint64_t now_us) {
     return false;
 }
 
-// A pre-approval window is refused with every approved slot taken: no silent eviction.
-// (`approved_count` counts approved phones only.)
-static inline bool pl_ble_can_open_window(uint8_t approved_count) {
-    return approved_count < PL_BLE_PHONE_MAX;
+// --- 6b. least-recently-used approved phone (bead l838.22.18) -------------------------
+//
+// With PL_BLE_PHONE_MAX approved phones, approving another removes the approved bond used
+// longest ago. "Used" = an approved link came up (encrypted, authorised) or a phone was just
+// approved. `order[0]` is the most recently used slot; `n` entries. The list is advisory:
+// pl_ble_lru_victim() only ever returns a slot that is approved right now, and
+// pl_ble_lru_sanitize() reconciles the list with the bond table (boot, and after a load).
+// Persisted as the raw byte list (PL:S:17), written only when the order CHANGED, so at most
+// once per connection and never when the same phone reconnects.
+typedef struct {
+    uint8_t n;
+    uint8_t order[PL_BLE_BOND_TABLE];
+} pl_ble_lru_t;
+
+static inline void pl_ble_lru_init(pl_ble_lru_t *l) {
+    l->n = 0;
+}
+
+static inline int pl_ble_lru_find(const pl_ble_lru_t *l, uint8_t slot) {
+    for (uint8_t i = 0; i < l->n; i++) {
+        if (l->order[i] == slot) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// Remove `slot` from the list (a forgotten or evicted bond). Returns true if it was listed.
+static inline bool pl_ble_lru_forget(pl_ble_lru_t *l, uint8_t slot) {
+    int at = pl_ble_lru_find(l, slot);
+    if (at < 0) {
+        return false;
+    }
+    for (uint8_t i = (uint8_t)at; i + 1u < l->n; i++) {
+        l->order[i] = l->order[i + 1u];
+    }
+    l->n--;
+    return true;
+}
+
+// Make `slot` the most recently used. Returns true if the ORDER changed (the persist trigger).
+static inline bool pl_ble_lru_touch(pl_ble_lru_t *l, uint8_t slot) {
+    if (slot >= PL_BLE_BOND_TABLE) {
+        return false;
+    }
+    if (l->n > 0 && l->order[0] == slot) {
+        return false;
+    }
+    (void)pl_ble_lru_forget(l, slot);
+    if (l->n >= PL_BLE_BOND_TABLE) {
+        l->n = PL_BLE_BOND_TABLE - 1u; // never expected (<= 4 approved); drop the oldest rather than overflow
+    }
+    for (uint8_t i = l->n; i > 0; i--) {
+        l->order[i] = l->order[i - 1u];
+    }
+    l->order[0] = slot;
+    l->n++;
+    return true;
+}
+
+// Reconcile with the bonds that are approved now (`approved_mask`, bit = slot): drop entries
+// that are out of range, duplicated or not approved; append approved slots the list does not
+// know at the end in slot order (an unknown slot is treated as least recently used). Returns true if the list changed.
+static inline bool pl_ble_lru_sanitize(pl_ble_lru_t *l, uint8_t approved_mask) {
+    pl_ble_lru_t out;
+    out.n = 0;
+    uint8_t seen = 0;
+    for (uint8_t i = 0; i < l->n; i++) {
+        uint8_t s = l->order[i];
+        if (s < PL_BLE_BOND_TABLE && (approved_mask & (1u << s)) != 0 && (seen & (1u << s)) == 0) {
+            out.order[out.n++] = s;
+            seen |= (uint8_t)(1u << s);
+        }
+    }
+    for (uint8_t s = 0; s < PL_BLE_BOND_TABLE; s++) {
+        if ((approved_mask & (1u << s)) != 0 && (seen & (1u << s)) == 0) {
+            out.order[out.n++] = s;
+        }
+    }
+    bool changed = out.n != l->n || memcmp(out.order, l->order, out.n) != 0;
+    *l = out;
+    return changed;
+}
+
+// The slot to remove so `except` (the phone being approved) fits: the approved slot used
+// longest ago, never `except`. -1 if there is none. An approved slot the list does not know
+// counts as older than every listed one. Pure: removes nothing.
+static inline int pl_ble_lru_victim(const pl_ble_lru_t *l, uint8_t approved_mask, int except) {
+    int best = -1;
+    int best_age = -1; // larger = older; unlisted = n (older than any listed)
+    for (uint8_t s = 0; s < PL_BLE_BOND_TABLE; s++) {
+        if ((approved_mask & (1u << s)) == 0 || s == except) {
+            continue;
+        }
+        int at = pl_ble_lru_find(l, s);
+        int age = at < 0 ? (int)PL_BLE_BOND_TABLE : at;
+        if (age >= best_age) { // ties (several unlisted): the highest slot, as sanitize() orders them
+            best_age = age;
+            best = s;
+        }
+    }
+    return best;
+}
+
+// Approval of a phone whose slot is not approved yet: must something be evicted first?
+static inline bool pl_ble_approve_needs_eviction(uint8_t approved_count, bool slot_already_approved) {
+    return !slot_already_approved && approved_count >= PL_BLE_PHONE_MAX;
 }
 
 // SM_EVENT_PAIRING_STARTED, design 3 "Slot rule". Pairing itself is never held; this only
@@ -818,7 +923,6 @@ typedef enum {
     PL_BLE_START_REPLACE_UNAPPROVED,   // as ACCEPT, after deleting the one other unapproved bond
     PL_BLE_START_DECLINE_OFF,          // Phone control off: disconnect
     PL_BLE_START_DECLINE_COOLDOWN,     // an unknown identity during the cooldown: disconnect
-    PL_BLE_START_DECLINE_FULL,         // an unknown identity with every approved slot taken: disconnect
     PL_BLE_START_DECLINE_OTHER_LINK,   // not the live link
 } pl_ble_pair_start_t;
 
@@ -827,9 +931,10 @@ typedef enum {
 // FULL or in cooldown, and it never adds an entry. `other_unapproved`: an unapproved bond
 // exists in a slot that is not this phone's, so at most one unapproved bond survives.
 // `window_open`: a pre-approval window admits a stranger through a cooldown.
+// There is no FULL refusal (l838.22.18): with every approved slot taken a new phone still pairs
+// (4 approved + 1 unapproved fits the 6-entry table); only the owner's approval evicts, never this.
 static inline pl_ble_pair_start_t pl_ble_pair_start_decide(
-    bool is_live_link, bool enabled, bool window_open, uint8_t approved_count, bool other_unapproved,
-    bool cooldown_active, bool known_identity
+    bool is_live_link, bool enabled, bool window_open, bool other_unapproved, bool cooldown_active, bool known_identity
 ) {
     if (!is_live_link) {
         return PL_BLE_START_DECLINE_OTHER_LINK;
@@ -837,13 +942,8 @@ static inline pl_ble_pair_start_t pl_ble_pair_start_decide(
     if (!enabled) {
         return PL_BLE_START_DECLINE_OFF;
     }
-    if (!known_identity) {
-        if (approved_count >= PL_BLE_PHONE_MAX) {
-            return PL_BLE_START_DECLINE_FULL;
-        }
-        if (cooldown_active && !window_open) {
-            return PL_BLE_START_DECLINE_COOLDOWN;
-        }
+    if (!known_identity && cooldown_active && !window_open) {
+        return PL_BLE_START_DECLINE_COOLDOWN;
     }
     return other_unapproved ? PL_BLE_START_REPLACE_UNAPPROVED : PL_BLE_START_ACCEPT;
 }
@@ -858,17 +958,18 @@ static inline bool pl_ble_table_has_free_entry(uint8_t approved, uint8_t unappro
 }
 
 // hello CONFIRM_OK: a new phone can pair now (and then ask for approval).
-static inline bool pl_ble_confirm_ok(bool enabled, uint8_t approved_count, bool cooldown_active) {
-    return enabled && approved_count < PL_BLE_PHONE_MAX && !cooldown_active;
+static inline bool pl_ble_confirm_ok(bool enabled, bool cooldown_active) {
+    return enabled && !cooldown_active;
 }
 
 // Whether to send an SMP Security Request when a link comes up. Android's Chrome
 // does not start pairing itself until a protected ATT access, which its Web
 // Bluetooth flow may never make, so the dongle asks whenever a pairing could
-// succeed: the window is open, or a pairing is possible. Phone control off, every
-// approved slot taken and a cooldown never ask, so an unknown phone is not prompted.
-static inline bool pl_ble_should_request_pairing(bool enabled, bool window_open, uint8_t approved_count, bool cooldown_active) {
-    return enabled && approved_count < PL_BLE_PHONE_MAX && (window_open || !cooldown_active);
+// succeed: the window is open, or a pairing is possible. Phone control off and a
+// cooldown never ask, so an unknown phone is not prompted. A full set of approved
+// phones does not stop it (l838.22.18): approving the new phone replaces the oldest.
+static inline bool pl_ble_should_request_pairing(bool enabled, bool window_open, bool cooldown_active) {
+    return enabled && (window_open || !cooldown_active);
 }
 
 // An MTU exchange result applies only to the live link.
@@ -1049,7 +1150,7 @@ typedef enum {
     PL_BLE_APR_TIMED_OUT = 4,
     PL_BLE_APR_COOLDOWN = 5,
     PL_BLE_APR_OFF = 6,
-    PL_BLE_APR_FULL = 7,
+    PL_BLE_APR_FULL = 7, // RESERVED (l838.22.18): never sent now; a client decodes it as idle
 } pl_ble_apr_state_t;
 
 // How this link's last request ended (reported until the next one starts).
@@ -1064,16 +1165,15 @@ typedef enum {
     PL_BLE_REQ_ST_APPROVED,     // already approved: nothing to do
     PL_BLE_REQ_ST_PENDING,      // a request is already pending: a no-op, never extended
     PL_BLE_REQ_ST_PRE_APPROVE,  // the window is open: approve now with no press
-    PL_BLE_REQ_ST_FULL,         // every approved slot is taken
     PL_BLE_REQ_ST_COOLDOWN,     // too many recent failed requests
     PL_BLE_REQ_ST_START,        // start the hold
 } pl_ble_req_decision_t;
 
-// An APPROVAL request, first match wins. The window pre-approves through FULL's
-// neighbour rows but never through OFF; FULL beats COOLDOWN (an approved slot must be
-// freed first, waiting does not help).
+// An APPROVAL request, first match wins. The window pre-approves a request but never
+// through OFF. There is no FULL row (l838.22.18): approving with four approved phones
+// replaces the one used longest ago (approve_link in ble_control.c).
 static inline pl_ble_req_decision_t pl_ble_approval_request_decide(
-    bool enabled, bool approved, bool pending, bool window_open, uint8_t approved_count, bool cooldown_active
+    bool enabled, bool approved, bool pending, bool window_open, bool cooldown_active
 ) {
     if (!enabled) {
         return PL_BLE_REQ_ST_OFF;
@@ -1084,9 +1184,6 @@ static inline pl_ble_req_decision_t pl_ble_approval_request_decide(
     if (pending) {
         return PL_BLE_REQ_ST_PENDING;
     }
-    if (approved_count >= PL_BLE_PHONE_MAX) {
-        return PL_BLE_REQ_ST_FULL;
-    }
     if (window_open) {
         return PL_BLE_REQ_ST_PRE_APPROVE;
     }
@@ -1095,7 +1192,7 @@ static inline pl_ble_req_decision_t pl_ble_approval_request_decide(
 
 // The state an APPROVAL status reply reports.
 static inline pl_ble_apr_state_t pl_ble_approval_state(
-    bool enabled, bool approved, bool pending, bool cooldown_active, bool full, pl_ble_outcome_t outcome
+    bool enabled, bool approved, bool pending, bool cooldown_active, pl_ble_outcome_t outcome
 ) {
     if (!enabled) {
         return PL_BLE_APR_OFF;
@@ -1108,9 +1205,6 @@ static inline pl_ble_apr_state_t pl_ble_approval_state(
     }
     if (cooldown_active) {
         return PL_BLE_APR_COOLDOWN;
-    }
-    if (full) {
-        return PL_BLE_APR_FULL;
     }
     if (outcome == PL_BLE_OUT_DECLINED) {
         return PL_BLE_APR_DECLINED;

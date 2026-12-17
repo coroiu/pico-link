@@ -68,9 +68,26 @@ demand ("press to make it stop"). The cooldown and the 60 s unapproved-link limi
     the existing unapproved slot, remove that slot first (TLV delete). The evicted phone (by
     construction, the earlier unapproved one) gets a stale key. That is rare: it takes two
     different phones pairing and neither being approved.
-  - With 4 approved bonds: no Security Request, hello `SLOTS_FULL`, and `gap_disconnect` at
-    `PAIRING_STARTED` for an unknown identity. The backstop is `PAIRING_COMPLETE`: remove and disconnect.
-    A host test pins `used <= NVM-1` at every pairing start.
+  - **SUPERSEDED 2026-12-17 (Andreas, l838.22.18): there is no FULL refusal.** A refused fifth
+    phone locks owners out, so with 4 approved bonds a new phone still gets the Security Request
+    and still pairs (4 approved + 1 unapproved <= 6 entries; hello `SLOTS_FULL` stays as an
+    informational bit). **Eviction happens only at the owner's approval** (button, Allow, op 28
+    window): `approve_link` removes the least recently used approved bond, then approves the
+    new one, so the table never grows and a stranger, who is never approved, evicts nobody.
+    The old "FULL" rule (and the `PAIRING_COMPLETE` backstop for it) is gone; the host test
+    still pins `used <= NVM-1` at every pairing start.
+  - **Use order (l838.22.18):** `pl_ble_lru_t`, approved slots most recently used first. A slot
+    is touched when an approved link comes up (link class becomes APPROVED) and when it is
+    approved. The order is persisted as the raw slot byte list (`PL:S:17`) only when it
+    changes: the same phone reconnecting writes nothing, so at most one TLV write per connection,
+    in an owner-initiated moment. A power cut before that write only loses a recency stamp.
+    At boot the list is reconciled with the bonds actually present (unknown approved slots count
+    as oldest, in slot order). Per-request stamps were rejected: one link at a time, so the connect
+    stamp already orders phones, and per-request writes would add flash wear for nothing.
+  - **Surfaces:** op 28 is no longer `STORE_FULL` at four phones. APPROVAL state 7 (FULL) is
+    reserved and never sent; the web decodes it as idle. The screen board's Allow modal and
+    "Phone allowed" flash say a phone is removed when all slots are taken; the Phones card shows a
+    one-line note at four phones and refreshes by the normal phones publish.
 - **Lifetime:** the unapproved bond is kept indefinitely, across reboots. It is replaced only
   by the next unknown pairing, Forget all, or approval. Holding it grants nothing beyond what
   pairing afresh grants. There is no RTC, so there is no time-based expiry, and none is needed.
@@ -104,7 +121,7 @@ demand ("press to make it stop"). The cooldown and the 60 s unapproved-link limi
   already full at op 31 (op 32 exists past it), so the router stays transport-agnostic.
   `wValue`: 0 status, 1 request (start a hold; no-op while one is pending, so it cannot be
   extended forever), 2 cancel. Reply (8 bytes): state {APPROVED, IDLE, PENDING, DECLINED,
-  TIMED_OUT, COOLDOWN, OFF, FULL}, flags (bit0 headless), remaining ms u16, gen u8,
+  TIMED_OUT, COOLDOWN, OFF, FULL (reserved, never sent since l838.22.18)}, flags (bit0 headless), remaining ms u16, gen u8,
   cooldown s u16, 1 reserved.
 - **State delivery:** the web polls status every 500 ms while PENDING and runs its own
   countdown from `remaining`. Polling is chosen over unsolicited pushes, which would be a new
@@ -130,14 +147,14 @@ demand ("press to make it stop"). The cooldown and the 60 s unapproved-link limi
   The verdict gains the bonded-unapproved class (60 s unapproved clock, none while pending; general idle 90 s); the 10 s/30 s
   limits stay for links that are not yet bonded.
 - **Removed:** `drop_unapproved_bond` on timeout/ignore/abandon/disconnect, the
-  `PAIRING_COMPLETE` remove verdict (except slots-full), and `s_link_unapproved` (replaced by
+  `PAIRING_COMPLETE` remove verdict (except for a refused pairing), and `s_link_unapproved` (replaced by
   the persisted flag). l838.22.14 is moot: the decline branches are gone, and spoof-DoS is
   inherent to re-pairing (RPA phones are safe).
 - **l838.22.12 LED:** scope unchanged. Pick a continuous fast blink distinct from 4 Hz pairing
   (for example 8 Hz). The CYW43 LED is on/off over the radio bus, so verify the toggle cost.
 - **l838.22.13 web dialog:** rescoped onto explicit state. Stages: connecting -> "tap Pair on
   your phone" -> waiting (press the button / Allow, with countdown) -> approved | timed out /
-  declined with **Ask again** | cooldown (seconds) | full | off. There is no stale-key stage on
+  declined with **Ask again** | cooldown (seconds) | off (the `full` stage was removed in l838.22.18). There is no stale-key stage on
   new firmware; keep it for old firmware only. Copy goes through ux-copy + copy-editor.
 
 ## 6. Proof (Andreas's Android, Pico 2 W; then Pimoroni for the modal)

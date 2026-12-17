@@ -426,6 +426,12 @@ void pl_persist_execute_pending_phone_control_write(void);
 bool pl_persist_ble_approval_migrated(void);
 bool pl_persist_ble_approval_mark_migrated(void);
 
+// Bead pico-link-l838.22.18: PL:S:17. load() copies up to `cap` slot bytes into `out` and
+// returns how many (0 = no valid record). store() writes synchronously (BTstack context) and
+// returns true on success. Both need pl_persist_init to have run.
+uint8_t pl_persist_ble_phone_lru_load(uint8_t *out, uint8_t cap);
+bool pl_persist_ble_phone_lru_store(const uint8_t *order, uint8_t n);
+
 // Bead pico-link-g40i.4: the same for PL:S:11, the hardware button's action ids
 // [single, double, hold]. C never interprets them.
 bool pl_persist_boot_button_map(uint8_t map[3]);
@@ -704,6 +710,11 @@ typedef enum {
 // first boot of the approval firmware marks every existing BLE bond approved, then writes
 // it. A new record: no schema bump. Not part of the backup (bonds are not either).
 #define PL_PERSIST_INDEX_BLE_APPROVAL_MIGRATED 16u
+// Bead pico-link-l838.22.18: PL:S:17, the use order of the approved phones' bond slots (most
+// recently used first, the raw slot byte list, <= 6) so a power cycle does not forget which phone
+// was used longest ago. Absent/invalid = no order (the C side seeds it from slot order). Written
+// only when the order changes. Not part of the backup (bonds are not either).
+#define PL_PERSIST_INDEX_BLE_PHONE_LRU 17u
 // Bead pico-link-ryw.15: PL:S:3, a FOURTH, independent record under
 // PL_PERSIST_KIND_SETTINGS -- the durable preset-id high-water mark. Own
 // index (3), own version byte (PL_PERSIST_PRESET_NEXT_ID_VERSION in

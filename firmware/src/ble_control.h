@@ -12,7 +12,7 @@
 // the BLE-local APPROVAL frame (status / request / cancel); every other frame is answered
 // NOT_APPROVED before the router. A request starts a 30 s hold answered by a press on the
 // dongle (or Allow on a screen board); a 60 s pre-approval window (host op 28) approves a
-// pairing or request with no press. At most 4 approved phones plus one unapproved bond
+// pairing or request with no press. At most 4 approved phones plus one unapproved bond (a fifth approval replaces the least recently used phone)
 // (6 table entries); unbonded, silent and unapproved-idle links are dropped.
 #ifndef PICO_LINK_BLE_CONTROL_H
 #define PICO_LINK_BLE_CONTROL_H
@@ -64,7 +64,7 @@ typedef struct {
     pl_ble_phone_t phones[PL_BLE_PHONES_MAX];
 } pl_ble_phones_t;
 
-// Open the 60 s pre-approval window (host op 28 only; no button action). Refused (logged) with every approved slot taken.
+// Open the 60 s pre-approval window (host op 28 only; no button action). Refused (logged) only while the stack is down or Phone control is off; four approved phones no longer refuse it (the approval then replaces the phone used longest ago).
 void pl_ble_control_request_allow(void);
 // Answer the pending approval request shown for generation `gen`: accept approves the
 // phone, otherwise the request ends and the bond stays unapproved (the phone may ask
