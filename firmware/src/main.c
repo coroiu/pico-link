@@ -1097,22 +1097,6 @@ int main(void) {
             };
             pl_ui_push_event(ui, event);
         }
-#if PL_BLE_CONTROL && !PL_BOARD_HAS_VOICE
-        else {
-            // Bead pico-link-l838.4 (design 5.2): a headless board with no voice has
-            // nothing on Double, so it defaults to "Allow a phone" (single
-            // play/pause, double allow, hold pair new). A saved map still wins.
-            struct PlEvent event = {
-                .version = PL_EVENT_ABI_VERSION,
-                .tag = PL_EVENT_TAG_BUTTON_MAP_LOADED,
-                // Deliberately differs from core's ButtonMap::default() ([1,3,4], double =
-                // VoiceToggle): this branch is BLE-ON on a board WITHOUT voice, where 3 is
-                // meaningless, so double falls back to 8 (core default stays for voice boards).
-                .payload = {.button_map = {.single = 1, .double_press = 8, .hold = 4}},
-            };
-            pl_ui_push_event(ui, event);
-        }
-#endif
     }
 
     // Bead pico-link-53wk.3: tell core the committed USB audio class (backup

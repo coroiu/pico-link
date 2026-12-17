@@ -61,17 +61,17 @@ describe("backupExport", () => {
     await session.stop();
   });
 
-  it("downloads an image at BACKUP_MAX_LEN (Audio warnings On, custom button map, USB class, Hide USB audio)", async () => {
-    // The full 8+8 fixture has Audio warnings Off and the default button map;
-    // append their entries (key 7, len 1; key 8, len 3; key 9, len 1; key 10, len 1) to the settings
-    // section, as core does when they are not the default.
+  it("downloads an image at BACKUP_MAX_LEN (Audio warnings On, USB class, Hide USB audio)", async () => {
+    // The full 8+8 fixture has Audio warnings Off and no class or hide entry;
+    // append them (key 7, len 1; key 9, len 1; key 10, len 1) to the settings
+    // section, as core does when they are set. The button map (key 8) is always there.
     const settingsEnd = BACKUP_HEADER_LEN + 4 + (full[BACKUP_HEADER_LEN + 2]! | (full[BACKUP_HEADER_LEN + 3]! << 8));
-    const image = new Uint8Array(full.length + 14);
+    const image = new Uint8Array(full.length + 9);
     image.set(full.subarray(0, settingsEnd), 0);
-    image.set([7, 1, 1, 8, 3, 2, 0, 6, 9, 1, 2, 10, 1, 1], settingsEnd);
-    image.set(full.subarray(settingsEnd), settingsEnd + 14);
+    image.set([7, 1, 1, 9, 1, 2, 10, 1, 1], settingsEnd);
+    image.set(full.subarray(settingsEnd), settingsEnd + 9);
     const view = new DataView(image.buffer);
-    view.setUint16(BACKUP_HEADER_LEN + 2, settingsEnd + 14 - BACKUP_HEADER_LEN - 4, true);
+    view.setUint16(BACKUP_HEADER_LEN + 2, settingsEnd + 9 - BACKUP_HEADER_LEN - 4, true);
     view.setUint16(6, image.length, true);
     view.setUint32(8, 0, true);
     view.setUint32(8, crc32(image), true);
@@ -132,7 +132,7 @@ describe("restore round trip with real fixture bytes", () => {
     const planned = await restorePlan(session, loaded, FAST);
     expect(planned.ok).toBe(true);
     if (!planned.ok) return;
-    expect(planned.value.planToken).toBe(0x87f9);
+    expect(planned.value.planToken).toBe(0xa5bd);
     expect(planned.value.devices.map((d) => [d.name, d.decision, d.needsPairing, d.effect])).toEqual([
       ["XM5", "newKeyless", true, null],
       ["Pixel Buds", "newKeyless", true, "Warm"],

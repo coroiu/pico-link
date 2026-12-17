@@ -105,8 +105,8 @@ export interface FakeTransportOptions {
   stalled?: boolean;
 }
 
-/** `core::app::hw_button::ButtonMap::default()`: Play/pause, Voice mode, Pair new. */
-const DEFAULT_BUTTON_MAP = { single: 1, double: 3, hold: 4 };
+/** `core::app::hw_button::ButtonMap::default()`: Voice mode, Play/pause, Pair new. */
+const DEFAULT_BUTTON_MAP = { single: 3, double: 1, hold: 4 };
 const MAX_BUTTON_ACTION = 7;
 
 interface HostPreview {

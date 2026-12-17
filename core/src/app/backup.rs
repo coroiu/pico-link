@@ -90,8 +90,9 @@ pub(crate) const KEY_SCREENSAVER: u8 = 6;
 /// "Audio warnings": one byte `1`, written only when On, so absent (every
 /// older image, and every image with it Off) reads back as Off.
 pub(crate) const KEY_AUDIO_WARNINGS: u8 = 7;
-/// Hardware button map, three action ids `[single, double, hold]`, written only
-/// when not the default, so absent reads back as the default.
+/// Hardware button map, three action ids `[single, double, hold]`, ALWAYS
+/// written (its default moved in l838.22, so omit-when-default would make an old
+/// image restore the new default). Absent (older images) leaves the map unchanged.
 pub(crate) const KEY_BUTTON_MAP: u8 = 8;
 /// The COMMITTED USB audio class, one byte (`1` UAC1, `2` UAC2; bead
 /// `pico-link-53wk.3`). Omitted when the source did not know it, and absent from
@@ -229,9 +230,7 @@ pub(crate) fn encode_backup(src: &BackupSource<'_>) -> Vec<u8> {
     if src.usb_hide {
         push_setting(&mut settings, KEY_USB_HIDE, &[1]);
     }
-    if src.button_map != ButtonMap::default() {
-        push_setting(&mut settings, KEY_BUTTON_MAP, &src.button_map.to_wire());
-    }
+    push_setting(&mut settings, KEY_BUTTON_MAP, &src.button_map.to_wire());
     if matches!(src.usb_class, 1..=3) {
         push_setting(&mut settings, KEY_USB_CLASS, &[src.usb_class]);
     }
@@ -335,8 +334,8 @@ pub(crate) struct BackupImage {
     pub audio_warnings: bool,
     /// Not an `Option`: an absent key means Off (see [`KEY_USB_HIDE`]).
     pub usb_hide: bool,
-    /// Not an `Option`: an absent key means the default (see [`KEY_BUTTON_MAP`]).
-    pub button_map: ButtonMap,
+    /// `Some` only when the image carried key 8; absent means "no change".
+    pub button_map: Option<ButtonMap>,
     /// `Some(1 | 2)` only when the image carried key 9; absent means "no change".
     pub usb_class: Option<u8>,
     pub effects: Vec<BackupEffect>,
@@ -386,7 +385,7 @@ pub(crate) fn decode_backup(bytes: &[u8]) -> Result<BackupImage, BackupError> {
         brightness: None,
         audio_warnings: false,
         usb_hide: false,
-        button_map: ButtonMap::default(),
+        button_map: None,
         usb_class: None,
         effects: Vec::new(),
         devices: Vec::new(),
@@ -496,7 +495,7 @@ fn decode_settings(mut p: &[u8], img: &mut BackupImage) -> Result<(), BackupErro
             },
             KEY_BUTTON_MAP => {
                 let b = value.get(..3).ok_or(BackupError::Malformed)?;
-                img.button_map = ButtonMap::try_from_wire([b[0], b[1], b[2]]).ok_or(BackupError::InvalidSetting(key))?;
+                img.button_map = Some(ButtonMap::try_from_wire([b[0], b[1], b[2]]).ok_or(BackupError::InvalidSetting(key))?);
             }
             KEY_USB_CLASS => match value.first() {
                 // 3 = Hi-res is kept here and dropped at apply when this device

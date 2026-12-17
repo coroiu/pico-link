@@ -6,7 +6,7 @@
 // background IRQ), never thread context, and never calls Rust.
 //
 // Security: every request is rejected unless the link is encrypted AND bonded. New
-// bonds are accepted only inside a 60 s "Allow a phone" window (bead l838.4), at
+// bonds are accepted only inside a 60 s pre-approval window (host op 28) (bead l838.4), at
 // most 4 phones; unauthorised and silent links are dropped.
 #ifndef PICO_LINK_BLE_CONTROL_H
 #define PICO_LINK_BLE_CONTROL_H
@@ -47,7 +47,7 @@ typedef struct {
     pl_ble_phone_t phones[PL_BLE_PHONES_MAX];
 } pl_ble_phones_t;
 
-// Open the 60 s "Allow a phone" window. Refused (logged) with every slot taken.
+// Open the 60 s pre-approval window (host op 28 only; no button action). Refused (logged) with every slot taken.
 void pl_ble_control_request_allow(void);
 // Forget a phone by slot; 0xFF = every phone. Disconnects it if connected.
 void pl_ble_control_request_forget(uint8_t slot);

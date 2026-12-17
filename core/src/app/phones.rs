@@ -154,21 +154,12 @@ mod tests {
     }
 
     #[test]
-    fn without_ble_control_ops_28_and_29_are_unknown_and_the_button_rejects() {
+    fn without_ble_control_ops_28_and_29_are_unknown() {
         let mut app = booted();
         assert_eq!(op(&mut app, 28, &[]), (2, 2), "UNKNOWN_OP");
         assert_eq!(op(&mut app, 29, &[0]), (2, 2));
         assert!(drain(&mut app).is_empty());
         assert!(!app.can_allow_phone());
-        app.set_button_map(ButtonMap { single: ButtonAction::AllowPhone, ..ButtonMap::default() });
-        let mut t = 0u64;
-        for pressed in [false, true, true, false, false, false, false, false, false, false, false, false] {
-            t += 50_000;
-            app.tick(t);
-            app.button_sample(pressed, true, t);
-        }
-        assert_eq!(app.take_led_cue(), Some(crate::app::LedCue::Reject));
-        assert!(drain(&mut app).is_empty());
     }
 
     #[test]
@@ -196,8 +187,10 @@ mod tests {
     }
 
     #[test]
-    fn button_action_8_opens_the_window_only_with_a_free_slot() {
-        assert_eq!(ButtonAction::try_from_wire(8), Some(ButtonAction::AllowPhone));
+    fn button_action_8_is_reserved_and_decodes_as_none() {
+        assert_eq!(ButtonAction::try_from_wire(8), Some(ButtonAction::None));
+        assert_eq!(ButtonMap::try_from_wire([8, 1, 4]), Some(ButtonMap { single: ButtonAction::None, ..ButtonMap::from_wire([0, 1, 4]) }));
+        assert_eq!(ButtonMap::from_wire([1, 8, 4]).double, ButtonAction::None);
         assert_eq!(ButtonAction::try_from_wire(9), None);
     }
 

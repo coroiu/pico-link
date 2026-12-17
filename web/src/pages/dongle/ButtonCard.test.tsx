@@ -78,19 +78,19 @@ describe("Button card gating", () => {
 describe("Button card", () => {
   it("shows the defaults and the bootloader note", async () => {
     await card(board());
-    expect(select("single")).toHaveDisplayValue("Play / pause");
-    expect(select("double")).toHaveDisplayValue("Voice mode (not on this board)");
+    expect(select("single")).toHaveDisplayValue("Voice mode (not on this board)");
+    expect(select("double")).toHaveDisplayValue("Play / pause");
     expect(select("hold")).toHaveDisplayValue("Pair new headphones");
     expect(screen.getByTestId("button-card")).toHaveTextContent("Hold while plugging in to update or recover firmware.");
   });
 
   it("offers voice mode only where there is a mic", async () => {
     await card(board());
-    expect(options("single")).toHaveLength(7);
-    expect(options("single")).not.toContain("Voice mode on / off");
+    expect(options("double")).toHaveLength(7);
+    expect(options("double")).not.toContain("Voice mode on / off");
     cleanup();
     await card(board(), true);
-    expect(options("single")).toHaveLength(8);
+    expect(options("double")).toHaveLength(8);
     expect(options("double")).toContain("Voice mode on / off");
   });
 
@@ -98,8 +98,8 @@ describe("Button card", () => {
     const t = board();
     const library = await card(t);
     fireEvent.change(select("double"), { target: { value: "2" } });
-    await waitFor(() => expect(library.store.getSnapshot().snapshot!.buttonMap).toEqual({ single: 1, double: 2, hold: 4 }));
-    expect(t.currentLibrarySnapshotForTest().buttonMap).toEqual({ single: 1, double: 2, hold: 4 });
+    await waitFor(() => expect(library.store.getSnapshot().snapshot!.buttonMap).toEqual({ single: 3, double: 2, hold: 4 }));
+    expect(t.currentLibrarySnapshotForTest().buttonMap).toEqual({ single: 3, double: 2, hold: 4 });
   });
 
   it("shows a failed save", async () => {
@@ -107,7 +107,7 @@ describe("Button card", () => {
     vi.spyOn(library, "setButtonMap").mockResolvedValue({ kind: "rejected" } as never);
     fireEvent.change(select("single"), { target: { value: "0" } });
     expect(await screen.findByRole("alert")).toHaveTextContent("did not accept");
-    expect(select("single")).toHaveDisplayValue("Play / pause");
+    expect(select("single")).toHaveDisplayValue("Voice mode (not on this board)");
   });
 
   it("the fake rejects an unknown action id and keeps the map", async () => {
@@ -115,6 +115,6 @@ describe("Button card", () => {
     const { library } = await connect(t);
     const outcome = await library.setButtonMap({ single: 8, double: 0, hold: 0 });
     expect(outcome).toEqual({ kind: "rejected", error: OpError.InvalidRequest });
-    expect(t.currentLibrarySnapshotForTest().buttonMap).toEqual({ single: 1, double: 3, hold: 4 });
+    expect(t.currentLibrarySnapshotForTest().buttonMap).toEqual({ single: 3, double: 1, hold: 4 });
   });
 });
