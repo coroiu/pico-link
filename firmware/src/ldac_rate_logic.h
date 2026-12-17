@@ -68,29 +68,43 @@ static inline int pl_ldac_remote_has_96k(const uint8_t *remote_info, uint8_t rem
     return remote_info != 0 && remote_len >= 7u && (remote_info[6] & 0x04u) != 0u;
 }
 
+// Bead pico-link-f1rf.16.2 (design 2026-12-17-hires-as-setting.md sec 3): the rate
+// rule is "what this boot OFFERS the host", not "what the ring runs at right
+// now". The ring starts at 48 kHz every boot and follows the host at runtime, so
+// reading it at SEP registration would never advertise 96 kHz. The offered max
+// rate is 96000 when the 96 kHz setting is on this boot (pl_usb_hires_offered()),
+// else 48000. The codec rate is then fixed for the connection and the host rate
+// only moves the converter in front of it (rate_path_logic.h).
+static inline uint32_t pl_ldac_offered_max_rate_hz(int hires_offered) {
+    return hires_offered ? PL_LDAC_FS_96K_HZ : PL_LDAC_FS_48K_HZ;
+}
+
 // Which sampling-frequency byte to configure an LDAC sink with (0 = refuse).
-// `remote_byte6` is the sink's capability bitmap, `ring_hz` the PCM ring rate.
-//  - 96 kHz ring and the sink offers 0x04: 96 kHz LDAC (codec rate = ring rate).
+// `remote_byte6` is the sink's capability bitmap, `max_rate_hz` the offered max
+// rate (above).
+//  - offering 96 kHz and the sink has 0x04: 96 kHz LDAC. The host may then play
+//    48 kHz (interp48) or 96 kHz (direct).
 //  - otherwise the sink must offer 0x10: 48 kHz LDAC (through the decimator
-//    when the ring is 96 kHz).
-// A 48 kHz ring never selects 96 kHz, so 48 kHz builds are byte-identical to
-// the pre-f1rf.5 "remote_byte6 & 0x10" test.
-static inline uint8_t pl_ldac_select_fs_byte(uint32_t ring_hz, uint8_t remote_byte6) {
-    if (ring_hz == PL_LDAC_FS_96K_HZ && (remote_byte6 & 0x04u) != 0u) {
+//    when the host plays 96 kHz).
+// Not offering 96 kHz never selects it, so 48 kHz-only builds are byte-identical
+// to the pre-f1rf.5 "remote_byte6 & 0x10" test.
+static inline uint8_t pl_ldac_select_fs_byte(uint32_t max_rate_hz, uint8_t remote_byte6) {
+    if (max_rate_hz == PL_LDAC_FS_96K_HZ && (remote_byte6 & 0x04u) != 0u) {
         return 0x04u;
     }
     return (remote_byte6 & 0x10u) != 0u ? 0x10u : 0u;
 }
 
-// Local capability byte 6 to advertise: 96 kHz only when the ring is 96 kHz.
-static inline uint8_t pl_ldac_local_caps_byte6(uint32_t ring_hz) {
-    return ring_hz == PL_LDAC_FS_96K_HZ ? (uint8_t)(0x10u | 0x04u) : 0x10u;
+// Local capability byte 6 to advertise: 96 kHz only when this boot offers it.
+static inline uint8_t pl_ldac_local_caps_byte6(uint32_t max_rate_hz) {
+    return max_rate_hz == PL_LDAC_FS_96K_HZ ? (uint8_t)(0x10u | 0x04u) : 0x10u;
 }
 
-// A configured LDAC rate is usable when the ring can feed it: same rate, or
-// 48 kHz codec from a 96 kHz ring (decimator).
-static inline int pl_ldac_fs_usable(uint32_t ring_hz, uint32_t fs_hz) {
-    return fs_hz != 0u && (fs_hz == ring_hz || (ring_hz == PL_LDAC_FS_96K_HZ && fs_hz == PL_LDAC_FS_48K_HZ));
+// A configured LDAC rate is usable when every host rate this boot offers can feed
+// it: the same rate, 48 kHz codec from a 96 kHz host (decimator), or 96 kHz codec
+// from a 48 kHz host (interpolator, only when 96 kHz is offered at all).
+static inline int pl_ldac_fs_usable(uint32_t max_rate_hz, uint32_t fs_hz) {
+    return fs_hz != 0u && (fs_hz == max_rate_hz || (max_rate_hz == PL_LDAC_FS_96K_HZ && fs_hz == PL_LDAC_FS_48K_HZ));
 }
 
 #endif

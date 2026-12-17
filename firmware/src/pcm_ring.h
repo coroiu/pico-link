@@ -59,10 +59,17 @@ uint32_t pl_pcm_rate_hz(void);
 uint32_t pl_pcm_bytes_per_ms(void);
 
 // Sets the ring rate. Only 48000 and 96000 are accepted (returns false and
-// changes nothing otherwise). Call from thread context at boot / before any
-// stream, never while the ring is in use: it also re-seeds the runtime
-// target-fill setpoint to the new floor, selects the ring capacity (above) and
-// empties the ring. main.c calls it once, before USB and the UI start.
+// changes nothing otherwise). It re-seeds the runtime target-fill setpoint to the
+// new floor, selects the ring capacity (above) and empties the ring.
+//
+// Contract (bead pico-link-f1rf.16.2 dropped the old "boot only"): call it only
+// while NEITHER side is in the ring. At boot that is trivially true (main.c calls
+// it once before USB and the UI start). At runtime, on a host rate change, the
+// caller (a2dp.c pl_a2dp_apply_ring_rate) first makes the producer drop (usb_audio.c
+// pl_usb_audio_task checks rate_switch_logic.h's switching flag, and it runs on the
+// same core as the caller so it cannot be mid-push) and quiesces the consumer (core1
+// under PL_ENCODER_ON_CORE1), and calls it with interrupts off. The ring is empty
+// afterwards; flush_frames accounting is the caller's (pl_pcm_reset() first).
 // Default 48 kHz behaviour is bit-identical to the pre-f1rf.3 firmware.
 bool pl_pcm_set_rate_hz(uint32_t hz);
 

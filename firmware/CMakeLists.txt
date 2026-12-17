@@ -1183,7 +1183,8 @@ if(PL_HIRES_USB)
     # Bead pico-link-f1rf.5: the 96 -> 48 kHz half-band decimator (pl_dsp_rt_decim96_*,
     # covered by check_dsp_not_in_flash by its name prefix). Only a 96 kHz ring needs
     # it, so OFF builds keep today's RAM and code exactly.
-    target_sources(pico_link PRIVATE src/decim96.c)
+    # Bead pico-link-f1rf.16.2: its mirror, 48 -> 96 kHz (pl_dsp_rt_interp48_*).
+    target_sources(pico_link PRIVATE src/decim96.c src/interp48.c)
 endif()
 message(STATUS "pico-link: PL_HIRES_USB=${PL_HIRES_USB}")
 if(PL_BOARD_HAS_CYW43 AND NOT PL_CYW43_VOICE)

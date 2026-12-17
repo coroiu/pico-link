@@ -118,6 +118,8 @@
 #include "host_clock_ref.h" // pl_host_clock_ref_ppm -- bead pico-link-ycm2.7.1.1, the independent cross-check
 #if defined(PL_HIRES_USB) && PL_HIRES_USB
 #include "decim96.h"
+#include "interp48.h"
+#include "rate_switch_logic.h"
 #endif
 #include "dsp.h"
 #include "hardware/sync.h" // __dmb() -- tx ring cross-core barriers, see s_ctx.tx doc comment
@@ -329,9 +331,13 @@ _Static_assert(
 // See pl_a2dp_fill's loop (stop_core1_budget) for the check that uses it.
 #define PL_A2DP_CORE1_FILL_BUDGET_US (2u * 1000u)
 #if defined(PL_HIRES_USB) && PL_HIRES_USB
+// Bead pico-link-f1rf.16.2: the ring->codec converter is decim96 (96 -> 48) OR
+// interp48 (48 -> 96), never both; the budget term is whichever is active.
 #define PL_A2DP_DECIM_WORST_CASE_US PL_DECIM96_WORST_CASE_US
+#define PL_A2DP_INTERP_WORST_CASE_US PL_INTERP48_WORST_CASE_US
 #else
 #define PL_A2DP_DECIM_WORST_CASE_US 0u
+#define PL_A2DP_INTERP_WORST_CASE_US 0u
 #endif
 
 // Bead pico-link-85v (D4): work-bound multiplier -- the fill loop never
@@ -1057,11 +1063,19 @@ static int16_t s_pcm_scratch[PL_DECIM96_WORK_FRAMES * 2];
 // 96 -> 48 kHz decimator state (96 kHz ring, sink not at 96 kHz). Core1 under
 // PL_ENCODER_ON_CORE1, same owner as the fill loop. 248 bytes.
 static pl_decim96_t s_decim96;
+// Bead pico-link-f1rf.16.2: 48 -> 96 kHz interpolator state (48 kHz host, 96 kHz
+// codec). Same owner/context. 124 bytes of history. Its window counters mirror the
+// decimator's.
+static pl_interp48_t s_interp48;
+static volatile uint32_t s_interp_sum_us;
+static volatile uint32_t s_interp_count;
+static volatile uint32_t s_interp_win_max_us;
 // Windowed decimator cost (written by the fill context, read-and-reset by the
 // report; same tolerated-race discipline as the enc_* window counters).
 static volatile uint32_t s_decim_sum_us;
 static volatile uint32_t s_decim_count;
 static volatile uint32_t s_decim_win_max_us;
+_Static_assert(PL_INTERP48_WORK_FRAMES_MAX <= PL_DECIM96_WORK_FRAMES, "the interpolator block must fit the scratch the decimator sized");
 #else
 static int16_t s_pcm_scratch[256 * 2];
 #endif
@@ -1808,14 +1822,24 @@ static void pl_a2dp_fill(void) {
     const pl_rate_path_t rate_path = pl_rate_path(pl_pcm_rate_hz(), pl_a2dp_codec_rate_or_default());
 #if defined(PL_HIRES_USB) && PL_HIRES_USB
     const bool decimate = rate_path == PL_RATE_PATH_DECIM_96_48;
+    // Bead pico-link-f1rf.16.2: 48 kHz host into a 96 kHz codec. Reads half as many
+    // ring frames as codec frames; the interpolator's output does not fit over its
+    // input, so the input is staged after the output + history (interp48.h).
+    const bool interpolate = rate_path == PL_RATE_PATH_INTERP_48_96;
 #else
     const bool decimate = false;
+    const bool interpolate = false;
 #endif
     uint32_t pcm_bytes_needed = pl_rate_path_ring_frames(rate_path, pcm_frame_count) * PL_PCM_FRAME_BYTES;
-    const uint32_t scratch_bytes_needed = pcm_bytes_needed + (decimate ? 62u * PL_PCM_FRAME_BYTES : 0u);
+    uint32_t scratch_bytes_needed = pcm_bytes_needed + (decimate ? 62u * PL_PCM_FRAME_BYTES : 0u);
+#if defined(PL_HIRES_USB) && PL_HIRES_USB
+    if (interpolate) {
+        scratch_bytes_needed = PL_INTERP48_WORK_FRAMES(pcm_frame_count) * PL_PCM_FRAME_BYTES;
+    }
+#endif
 
     if (pcm_bytes_needed == 0 || scratch_bytes_needed > sizeof(s_pcm_scratch) ||
-        (decimate && pcm_frame_count > 128u)) {
+        (decimate && pcm_frame_count > 128u) || (interpolate && (pcm_frame_count > 128u || (pcm_frame_count & 1u) != 0u))) {
         // Would overflow s_pcm_scratch -- codec_table.h's frame_info
         // contract was violated (S1's only row, SBC at 128 PCM
         // frames/encoded frame, never hits this). Defensive only.
@@ -1978,9 +2002,13 @@ static void pl_a2dp_fill(void) {
         // Decimating: the ring frames land after the history slot; the
         // decimator turns them into pcm_frame_count frames at s_pcm_scratch[0].
 #if defined(PL_HIRES_USB) && PL_HIRES_USB
-        uint32_t got = pl_pcm_read(
-            decimate ? (uint8_t *)&s_pcm_scratch[PL_DECIM96_HIST_FRAMES * 2u] : (uint8_t *)s_pcm_scratch, pcm_bytes_needed
-        );
+        uint8_t *read_dst = (uint8_t *)s_pcm_scratch;
+        if (decimate) {
+            read_dst = (uint8_t *)&s_pcm_scratch[PL_DECIM96_HIST_FRAMES * 2u];
+        } else if (interpolate) {
+            read_dst = (uint8_t *)&s_pcm_scratch[(pcm_frame_count + PL_INTERP48_HIST_FRAMES) * 2u];
+        }
+        uint32_t got = pl_pcm_read(read_dst, pcm_bytes_needed);
 #else
         uint32_t got = pl_pcm_read((uint8_t *)s_pcm_scratch, pcm_bytes_needed);
 #endif
@@ -2010,6 +2038,15 @@ static void pl_a2dp_fill(void) {
             s_decim_count++;
             if (dt_dec > s_decim_win_max_us) {
                 s_decim_win_max_us = dt_dec;
+            }
+        } else if (interpolate) {
+            pl_dsp_rt_interp48_process(&s_interp48, s_pcm_scratch, pcm_frame_count);
+            t_dec = time_us_64();
+            uint32_t dt_int = (uint32_t)(t_dec - t0);
+            s_interp_sum_us += dt_int;
+            s_interp_count++;
+            if (dt_int > s_interp_win_max_us) {
+                s_interp_win_max_us = dt_int;
             }
         }
 #endif
@@ -2055,7 +2092,7 @@ static void pl_a2dp_fill(void) {
 #ifdef PL_ENCODER_ON_CORE1
         // f1rf.12: real anomaly = beyond cap + one declared worst-case unit.
         if (dwell_us > PL_A2DP_CORE1_FILL_BUDGET_US + s_ctx.frame.worst_case_encode_us + PL_DSP_WORST_CASE_US +
-                           (decimate ? PL_A2DP_DECIM_WORST_CASE_US : 0u)) {
+                           (decimate ? PL_A2DP_DECIM_WORST_CASE_US : 0u) + (interpolate ? PL_A2DP_INTERP_WORST_CASE_US : 0u)) {
             s_ctx.dwell_over_bound++;
         }
 #endif
@@ -2770,6 +2807,15 @@ _Static_assert(
     "DSP block plus one more worst-case decimator block must stay under PL_A2DP_QUIESCE_TIMEOUT_US, or core0's quiesce handshake can time "
     "out against a fill() call that is still legitimately finishing, not a wedged core1"
 );
+// Bead pico-link-f1rf.16.2: the same budget with the interpolator as the active converter
+// (48 kHz host into a 96 kHz LDAC codec). The two converters are exclusive, so each gets
+// its own assert rather than a sum.
+_Static_assert(
+    PL_A2DP_CORE1_FILL_BUDGET_US + PL_A2DP_WORST_CASE_ENCODE_US_MAX + PL_DSP_WORST_CASE_US + PL_A2DP_INTERP_WORST_CASE_US <
+        PL_A2DP_QUIESCE_TIMEOUT_US,
+    "PL_A2DP_CORE1_FILL_BUDGET_US plus one more worst-case encode call plus one more worst-case "
+    "DSP block plus one more worst-case interpolator block must stay under PL_A2DP_QUIESCE_TIMEOUT_US"
+);
 
 // core1's own credit-clock tick source (design sec 4.1 change 1): a
 // core1-private time_us_64() delta, replacing the media timer's role.
@@ -2932,6 +2978,7 @@ static void pl_a2dp_core1_entry(void) {
             // leak into the new stream).
 #if defined(PL_HIRES_USB) && PL_HIRES_USB
             pl_dsp_rt_decim96_reset(&s_decim96);
+            pl_dsp_rt_interp48_reset(&s_interp48);
 #endif
         }
         uint32_t elapsed_us = pl_core1_tick_elapsed_us(&s_enc_last_tick_us, now, entering_running);
@@ -3071,6 +3118,113 @@ static bool s_hold_suspend_rejected;
 // START sent, not yet answered: the stream may still go live.
 static bool s_start_pending;
 
+// ---- Bead pico-link-f1rf.16.2 (H1): runtime ring-rate switch -----------------
+// The host changed its USB sample rate (48 <-> 96 kHz). The codec rate is fixed for
+// the connection and no Bluetooth restart happens (design 2026-12-17-hires-as-setting
+// sec 3): only the PCM ring's rate and the converter in front of the codec change.
+//
+// s_rate_reprime: 0 = nothing; 2 = the ring is switched and core1 is parked until the
+// ring is back at the priming cushion (the media tick re-arms it). (1 is unused: the
+// flag is published LAST so a tick that preempts the apply never re-arms early.)
+static volatile uint8_t s_rate_reprime;
+static volatile uint64_t s_rate_apply_us;        // apply start, for the gap
+static volatile bool s_rate_report_pending;      // a switch finished; the service logs it
+static volatile uint32_t s_rate_report_gap_ms;
+static volatile uint32_t s_rate_reprime_timeouts; // re-prime gave up waiting for fill (host silent)
+// Past this the re-prime stops waiting and re-arms anyway, so a host that went quiet right
+// after the switch ends in the ordinary starved/auto-pause path instead of a parked core1.
+#define PL_A2DP_RATE_REPRIME_TIMEOUT_US 1000000u
+
+static const char *pl_a2dp_rate_path_name(pl_rate_path_t p) {
+    switch (p) {
+    case PL_RATE_PATH_DIRECT:
+        return "direct";
+    case PL_RATE_PATH_DECIM_96_48:
+        return "decim96";
+    case PL_RATE_PATH_INTERP_48_96:
+        return "interp48";
+    default:
+        return "none";
+    }
+}
+
+// Superloop (core0 thread context) only. Applies a host rate change that
+// pl_usb_audio_rate_take() returned. Producer side is already dropping
+// (rate_switch_logic.h); this quiesces the consumer, flushes, switches, resets
+// the rate-dependent state and re-primes.
+static void pl_a2dp_apply_ring_rate(uint32_t hz) {
+    const uint64_t t0 = time_us_64();
+    s_rate_reprime = 0;
+    // A live stream is the only case with a consumer running and a cushion to rebuild.
+    const bool live = s_ctx.codec != NULL && s_ctx.state == PL_A2DP_MEDIA_STREAMING;
+#ifdef PL_ENCODER_ON_CORE1
+    if (live) {
+        pl_a2dp_core1_quiesce_and_wait();
+        s_enc_state = PL_ENC_STATE_IDLE; // parked until the media tick re-arms it below
+    }
+#endif
+    s_ctx.flush_frames += pl_pcm_reset(); // counted discard: the old-rate audio
+    {
+        // Interrupts off: under PL_ENCODER_ON_CORE1=OFF the fill runs in a core0 IRQ, and
+        // the converter reset must not interleave with the ring's mask change anywhere.
+        const uint32_t irq = save_and_disable_interrupts();
+        (void)pl_pcm_set_rate_hz(hz);
+#if defined(PL_HIRES_USB) && PL_HIRES_USB
+        pl_dsp_rt_decim96_reset(&s_decim96);
+        pl_dsp_rt_interp48_reset(&s_interp48);
+#endif
+        restore_interrupts(irq);
+    }
+    pl_drain_servo_reset();
+    pl_host_clock_ref_bus_reset();
+    if (s_ctx.codec != NULL) {
+        // Same derivation as STREAM_ESTABLISHED, at the new ring rate.
+        const uint32_t one_packet_bytes =
+            pl_a2dp_codec_to_ring_frames(s_ctx.frames_per_packet * (uint32_t)s_ctx.frame.pcm_frames_per_encoded_frame) *
+            PL_PCM_FRAME_BYTES;
+        s_ctx.priming_target_bytes = pl_pcm_priming_target_bytes(one_packet_bytes);
+        pl_pcm_set_target_fill_bytes(s_ctx.priming_target_bytes);
+    }
+    s_ctx.silent_ticks = 0;
+    s_ctx.last_packet_count = pl_usb_audio_packet_count();
+    s_ctx.last_packet_change_us = time_us_64();
+    s_rate_apply_us = t0;
+    s_rate_report_gap_ms = 0;
+    if (live) {
+        s_rate_reprime = 2; // last: the media tick may now re-arm core1 once the ring has refilled
+    } else {
+        s_rate_report_pending = true; // nothing to re-prime: report straight away
+    }
+}
+
+// Superloop, every iteration, any build. Cheap when idle (two volatile reads).
+void pl_a2dp_rate_service(void) {
+    uint32_t seq = 0;
+    const uint32_t hz = pl_usb_audio_rate_take(&seq);
+    if (hz != 0u) {
+        pl_a2dp_apply_ring_rate(hz);
+        pl_usb_audio_rate_done(seq, hz); // re-opens the USB push path at the new rate
+    }
+    if (s_rate_report_pending) {
+        s_rate_report_pending = false;
+        pl_usb_audio_rate_note_gap(s_rate_report_gap_ms);
+        pl_a2dp_rate_log("switch");
+    }
+}
+
+void pl_a2dp_rate_log(const char *why) {
+    pl_usb_audio_rate_stats_t st;
+    pl_usb_audio_rate_stats(&st);
+    pl_log(
+        "a2dp: ratesw %s ring=%lu codec=%lu path=%s switches=%lu same=%lu rejected=%lu drops=%lu gap_ms=%lu max_gap_ms=%lu "
+        "reprime=%u reprime_timeouts=%lu\r\n",
+        why, (unsigned long)pl_pcm_rate_hz(), (unsigned long)pl_a2dp_codec_rate_or_default(),
+        pl_a2dp_rate_path_name(pl_rate_path(pl_pcm_rate_hz(), pl_a2dp_codec_rate_or_default())), (unsigned long)st.switches,
+        (unsigned long)st.same_rate, (unsigned long)st.rejected, (unsigned long)st.drops, (unsigned long)st.last_gap_ms,
+        (unsigned long)st.max_gap_ms, (unsigned)s_rate_reprime, (unsigned long)s_rate_reprime_timeouts
+    );
+}
+
 static void pl_a2dp_media_timer_handler(btstack_timer_source_t *ts) {
     btstack_run_loop_set_timer(ts, PL_A2DP_AUDIO_TIMEOUT_MS);
     btstack_run_loop_add_timer(ts);
@@ -3130,6 +3284,11 @@ static void pl_a2dp_media_timer_handler(btstack_timer_source_t *ts) {
         s_auto_pause_rejected = false;
     }
 
+    // Bead pico-link-f1rf.16.2: a re-prime only means anything while STREAMING (a suspend,
+    // release or a fresh establish re-arms core1 through its own path).
+    if (s_rate_reprime != 0 && s_ctx.state != PL_A2DP_MEDIA_STREAMING) {
+        s_rate_reprime = 0;
+    }
     if (s_ctx.state == PL_A2DP_MEDIA_PRIMING) {
         if (s_hold_mask != 0) {
             return;
@@ -3148,6 +3307,36 @@ static void pl_a2dp_media_timer_handler(btstack_timer_source_t *ts) {
     }
     if (s_ctx.state != PL_A2DP_MEDIA_STREAMING) {
         return;
+    }
+
+    // Bead pico-link-f1rf.16.2: after a host rate switch core1 is parked until the ring is
+    // back at the priming cushion (the ~30 ms gap), then re-armed exactly as a fresh stream
+    // start does: credit zeroed, outstanding trim cancelled. No pl_log here (IRQ context):
+    // the superloop reports through s_rate_report_*.
+    if (s_rate_reprime == 2) {
+        const bool primed = pl_pcm_fill_bytes() >= s_ctx.priming_target_bytes;
+        const bool gave_up = (pbv_now_us - s_rate_apply_us) > PL_A2DP_RATE_REPRIME_TIMEOUT_US;
+        if (primed || gave_up) {
+            s_rate_reprime = 0;
+            if (gave_up && !primed) {
+                s_rate_reprime_timeouts++;
+            }
+            s_rate_report_gap_ms = (uint32_t)((pbv_now_us - s_rate_apply_us) / 1000u);
+            s_rate_report_pending = true;
+#ifdef PL_ENCODER_ON_CORE1
+            pl_a2dp_core1_arm_running();
+#else
+            s_ctx.samples_owed = 0;
+            s_ctx.samples_owed_rem_us = 0;
+#endif
+        } else {
+            if (!host_silent) {
+                s_ctx.silent_ticks = 0;
+            }
+#ifndef PL_ENCODER_ON_CORE1
+            return; // core0 IS the filler under OFF: stay out of the ring until primed
+#endif
+        }
     }
 
 #ifdef PL_ENCODER_ON_CORE1
@@ -3504,6 +3693,9 @@ static void pl_a2dp_finish_codec_negotiation(uint8_t local_seid, const uint8_t *
         const pl_rate_path_t path = pl_rate_path(pl_pcm_rate_hz(), s_ctx.format.sample_rate_hz);
         if (path == PL_RATE_PATH_DECIM_96_48) {
             pl_log("a2dp: ring %lu Hz -> codec %lu Hz via 96->48 decimator\r\n", (unsigned long)pl_pcm_rate_hz(),
+                   (unsigned long)s_ctx.format.sample_rate_hz);
+        } else if (path == PL_RATE_PATH_INTERP_48_96) {
+            pl_log("a2dp: ring %lu Hz -> codec %lu Hz via 48->96 interpolator\r\n", (unsigned long)pl_pcm_rate_hz(),
                    (unsigned long)s_ctx.format.sample_rate_hz);
         } else if (path == PL_RATE_PATH_UNSUPPORTED) {
             pl_log(
@@ -5524,6 +5716,21 @@ void pl_a2dp_report(uint32_t report_dt_us, uint32_t fault_fill_min_bytes) {
         pl_log(
             "a2dp: decim96_mean_us=%lu decim96_win_max_us=%lu calls=%lu\r\n", (unsigned long)mean, (unsigned long)mx,
             (unsigned long)n
+        );
+    }
+#endif
+#if defined(PL_HIRES_USB) && PL_HIRES_USB
+    // Bead pico-link-f1rf.16.2: interpolator cost window (48 kHz host into a 96 kHz codec).
+    if (s_interp_count != 0) {
+        uint32_t n = s_interp_count;
+        uint32_t mean = s_interp_sum_us / n;
+        uint32_t mx = s_interp_win_max_us;
+        s_interp_sum_us = 0;
+        s_interp_count = 0;
+        s_interp_win_max_us = 0;
+        pl_log(
+            "a2dp: interp48_mean_us=%lu interp48_win_max_us=%lu calls=%lu (declared worst %u)\r\n", (unsigned long)mean,
+            (unsigned long)mx, (unsigned long)n, (unsigned)PL_INTERP48_WORST_CASE_US
         );
     }
 #endif

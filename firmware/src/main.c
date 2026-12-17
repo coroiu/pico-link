@@ -617,6 +617,7 @@ int main(void) {
     // crash rule reads; recorded from what the descriptors really offer.
     pl_boot_health_set_class(pl_uc_run_byte(pl_usb_class_id(), pl_usb_hires_offered()));
     (void)pl_pcm_set_rate_hz(pl_usb_uac_rate_hz());
+    pl_usb_audio_rate_init(pl_pcm_rate_hz()); // f1rf.16.2: the runtime ring-rate switch starts from the boot rate
     pl_usb_class_trial_begin(uac_trial_boot);
     tusb_init(BOARD_TUD_RHPORT, &dev_init);
 
@@ -1971,6 +1972,7 @@ int main(void) {
         pl_persist_service();
 #endif
         pl_usb_class_service((uint32_t)(time_us_64() / 1000u));
+        pl_a2dp_rate_service(); // f1rf.16.2: apply a latched host sample-rate change (ring flush + converter switch)
         push_usb_class_if_changed(ui);
 #if PL_BLE_CONTROL
         push_phones_if_changed(ui);

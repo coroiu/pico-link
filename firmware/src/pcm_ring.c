@@ -11,7 +11,9 @@
 // Capacity in use (a power of two, <= PL_PCM_RING_STORAGE) is chosen by
 // pl_pcm_set_rate_hz(); masking replaces modulo for both indexing and the
 // wraparound distance computation (head - tail) & s_mask. Both values are
-// written only at boot, before any stream, so plain loads are safe.
+// written only by pl_pcm_set_rate_hz(): at boot, or (f1rf.16.2) on a host rate
+// change while the producer drops and the consumer is quiesced (see its contract
+// in pcm_ring.h), so plain loads are safe.
 #define PL_PCM_BYTES_PER_MS_96K (PL_PCM_RATE_96K_HZ * PL_PCM_FRAME_BYTES / 1000u)
 
 _Static_assert((PL_PCM_RING_CAPACITY_48K & (PL_PCM_RING_CAPACITY_48K - 1u)) == 0u &&
@@ -69,11 +71,17 @@ bool pl_pcm_set_rate_hz(uint32_t hz) {
     if (hz != PL_PCM_RATE_48K_HZ && hz != PL_PCM_RATE_96K_HZ) {
         return false;
     }
+    // Re-home the indices first: a stray consumer read mid-switch then sees an
+    // empty ring rather than indices outside the new mask.
+    s_head = 0u;
+    s_tail = 0u;
+    __dmb();
     s_rate_hz = hz;
     s_capacity = hz == PL_PCM_RATE_96K_HZ ? PL_PCM_RING_CAPACITY_96K : PL_PCM_RING_CAPACITY_48K;
     s_mask = s_capacity - 1u;
-    s_head = 0u; // boot only, ring unused: re-home the indices under the new mask
+    s_head = 0u; // re-home under the new mask (both sides are out of the ring, see pcm_ring.h)
     s_tail = 0u;
+    __dmb();
     s_bytes_per_ms = hz * PL_PCM_FRAME_BYTES / 1000u;
     s_target_fill_bytes = pl_pcm_floor_target_bytes();
     return true;
