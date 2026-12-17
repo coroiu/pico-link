@@ -141,10 +141,7 @@ export interface PhoneControlInfo {
   confirmPending: boolean;
 }
 
-/**
- * The 96 kHz USB toggle (info_ver 12). TODO(f1rf.16.5 / H4): the web card does not use it yet; this is
- * only the decode, so a v12 reply parses and the state is available to H4.
- */
+/** The 96 kHz USB toggle (info_ver 12, byte 102). `supported` false = the image has no setting. */
 export interface UsbHiresInfo {
   supported: boolean;
   on: boolean;

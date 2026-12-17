@@ -169,6 +169,7 @@ export function SettingsTab(props: SettingsTabProps) {
               editorOpen={editorOpen}
               loading={loading}
               headless={headless}
+              noHires={props.info?.usbHires?.supported !== true}
               maxEffects={snap?.maxEffects ?? 8}
               maxDevices={snap?.maxDevices ?? 8}
               onGoEffects={onGoEffects}

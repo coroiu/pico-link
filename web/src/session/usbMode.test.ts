@@ -52,10 +52,10 @@ describe("availability", () => {
     });
     expect(offeredUsbModes(r.session.statusStore.getSnapshot().info!)).toEqual([2, 1]);
   });
-  it("bit 3 offers Hi-res, last", async () => {
+  it("bit 3 (the old Hi-res class) offers nothing extra: 96 kHz is a switch", async () => {
     const m = manualController();
     const r = await up(m, COMMITTED_FULL, { usbModesSupported: (1 << 1) | (1 << 2) | (1 << 3) });
-    expect(offeredUsbModes(r.session.statusStore.getSnapshot().info!)).toEqual([2, 1, 3]);
+    expect(offeredUsbModes(r.session.statusStore.getSnapshot().info!)).toEqual([2, 1]);
   });
   it("pre-v6: unavailable, nothing offered", async () => {
     const m = manualController();

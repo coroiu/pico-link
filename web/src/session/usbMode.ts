@@ -5,14 +5,15 @@
 // full GET_INFO read clears -- the session reads that before any card renders.
 import { HOST_OP_SET_USB_CLASS } from "../proto/ops";
 import { opMaskSupports, usbModeSupported } from "../proto/info";
-import type { DeviceInfo, UsbClassInfo } from "../proto/info";
+import type { DeviceInfo, UsbClassInfo, UsbHiresInfo } from "../proto/info";
 import { createStore } from "./store";
 import type { Store } from "./store";
-import type { LibraryController } from "./library";
+import type { LibraryController, OpOutcome } from "./library";
 import type { Session } from "./session";
 
 export const USB_CLASS_UAC1 = 1;
 export const USB_CLASS_UAC2 = 2;
+/** The v0.19.0 "Hi-res" class. Only ever read (an older dongle reporting it); this page never writes it. */
 export const USB_CLASS_HIRES = 3;
 
 /** After this long with no result the card stops saying the dongle is restarting, and the Unplugged dialog may show. */
@@ -43,6 +44,14 @@ export interface UsbModeState {
   reverted: { requested: number | null; back: number } | null;
   /** A switch to this class committed; the toaster shows it once. */
   done: number | null;
+  /** The 96 kHz toggle from the last GET_INFO; null before info_ver 12 or on an image without the setting. */
+  hires: UsbHiresInfo | null;
+  /** The value this page asked 96 kHz audio to take, while that change is in flight. */
+  targetHires: boolean | null;
+  /** The 96 kHz change did not start (GET_INFO bit 4, or this page's own check). Stays until dismissed. */
+  revertedHires: boolean;
+  /** A 96 kHz change committed to this value; the toaster shows it once. */
+  doneHires: boolean | null;
 }
 
 /** Pre-Hi-res firmware only: with two modes the failed one is the other one. */
@@ -55,9 +64,14 @@ function failedClass(u: UsbClassInfo, pending: number | null): number | null {
   return u.lastTrial === undefined ? otherUsbClass(u.active) : null;
 }
 
-/** The modes to offer, Standard, Compatible, then Hi-res, limited to the ones the firmware lists (a reply without the byte means both). */
+/** The modes to offer, Standard then Compatible, limited to the ones the firmware lists (a reply without the byte means both). 96 kHz is a switch, not a mode. */
 export function offeredUsbModes(info: DeviceInfo): readonly number[] {
-  return [USB_CLASS_UAC2, USB_CLASS_UAC1, USB_CLASS_HIRES].filter((c) => usbModeSupported(info, c));
+  return [USB_CLASS_UAC2, USB_CLASS_UAC1].filter((c) => usbModeSupported(info, c));
+}
+
+/** The dongle offers 96 kHz to the computer right now: the toggle was on at boot, or an older dongle runs the Hi-res class. */
+export function hires96Offered(s: UsbModeState): boolean {
+  return s.hires?.offered === true || s.usb?.active === USB_CLASS_HIRES;
 }
 
 /** True while the dongle dropping off the bus is part of a switch (the Unplugged dialog stays away). */
@@ -90,6 +104,10 @@ const INITIAL: UsbModeState = {
   tryLater: false,
   reverted: null,
   done: null,
+  hires: null,
+  targetHires: null,
+  revertedHires: false,
+  doneHires: null,
 };
 
 export class UsbModeController {
@@ -170,6 +188,16 @@ export class UsbModeController {
 
   /** Asks for `cls`. Resolves once the op is acked (the card shows "Restarting") or has failed. */
   async switchTo(cls: number): Promise<void> {
+    await this.request(cls, null, (library) => library.setUsbClass(cls));
+  }
+
+  /** Asks for 96 kHz audio on or off. Same flow as `switchTo`: ack, restart, trial, commit or revert. */
+  async setHires(on: boolean): Promise<void> {
+    const cls = this.store.getSnapshot().usb?.committed ?? USB_CLASS_UAC2;
+    await this.request(cls, on, (library) => library.setUsbHires(on));
+  }
+
+  private async request(cls: number, hires: boolean | null, send: (library: LibraryController) => Promise<OpOutcome>): Promise<void> {
     const library = this.library;
     const session = this.session;
     if (!library || !session) {
@@ -180,7 +208,7 @@ export class UsbModeController {
     let ok = false;
     let tryLater = false;
     try {
-      const outcome = await library.setUsbClass(cls);
+      const outcome = await send(library);
       ok = outcome.kind === "done";
       tryLater = outcome.kind === "tryLater";
     } catch {
@@ -196,8 +224,11 @@ export class UsbModeController {
       ...s,
       phase: "restarting",
       target: cls,
+      targetHires: hires,
       reverted: null,
       done: null,
+      revertedHires: false,
+      doneHires: null,
     }));
     this.clearTimers();
     this.windowTimer = this.setTimeoutFn(() => {
@@ -215,6 +246,7 @@ export class UsbModeController {
           ...x,
           phase: "rest",
           target: null,
+          targetHires: null,
           failed: true,
         }));
       }, this.lateGiveUpMs);
@@ -226,9 +258,14 @@ export class UsbModeController {
     this.store.update((s) => ({ ...s, reverted: null }));
   }
 
+  /** The "OK" on the 96 kHz reverted notice. */
+  dismissRevertedHires(): void {
+    this.store.update((s) => ({ ...s, revertedHires: false }));
+  }
+
   /** The toaster has shown the "now" message. */
   ackDone(): void {
-    this.store.update((s) => ({ ...s, done: null }));
+    this.store.update((s) => ({ ...s, done: null, doneHires: null }));
   }
 
   private settle(): void {
@@ -245,42 +282,52 @@ export class UsbModeController {
       this.store.update((s) => ({ ...s, available: false }));
       return;
     }
+    const hi = info.usbHires?.supported ? info.usbHires : null;
     this.store.update((s) => {
       let next: UsbModeState = {
         ...s,
         available: true,
         usb: u,
+        hires: hi,
         offered: offeredUsbModes(info),
       };
       const pending = s.phase !== "rest" ? s.target : null;
-      // The one-shot result: latch it before anything else, a later read will say 0.
-      if (u.lastResult === 2)
-        next = {
-          ...next,
-          reverted: {
-            requested: failedClass(u, pending),
-            back: u.active,
-          },
-        };
+      const pendingHi = pending !== null ? s.targetHires : null;
+      // The one-shot result: latch it before anything else, a later read will say 0. Bit 4 says the 96 kHz change failed.
+      if (u.lastResult === 2) {
+        next = hi?.lastRevert
+          ? { ...next, revertedHires: true }
+          : {
+              ...next,
+              reverted: {
+                requested: failedClass(u, pending),
+                back: u.active,
+              },
+            };
+      }
       if (pending === null) return next;
-      if (u.trial === 0 && u.active === pending) {
+      if (u.trial === 0 && u.active === pending && (pendingHi === null || hi?.on === pendingHi)) {
         this.settle();
         return {
           ...next,
           phase: "rest",
           target: null,
+          targetHires: null,
           reverted: null,
-          done: pending,
+          revertedHires: false,
+          done: pendingHi === null ? pending : null,
+          doneHires: pendingHi,
         };
       }
       if (u.trial === 0 && from !== this.opSession) {
-        // Booted, no trial, not the class asked for: it went back, even if `last_result` was already consumed.
+        // Booted, no trial, not what was asked for: it went back, even if `last_result` was already consumed.
         this.settle();
         return {
           ...next,
           phase: "rest",
           target: null,
-          reverted: next.reverted ?? { requested: pending, back: u.active },
+          targetHires: null,
+          ...(pendingHi !== null ? { revertedHires: true } : { reverted: next.reverted ?? { requested: pending, back: u.active } }),
         };
       }
       if (u.trial !== 0 && s.phase === "restarting") return { ...next, phase: "checking" };

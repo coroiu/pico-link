@@ -31,6 +31,7 @@ import {
   encodeSetCushionPolicyRequest,
   encodeSetAbrFloorRequest,
   encodeSetUsbClassRequest,
+  encodeSetUsbHiresRequest,
   encodeSetUsbHideRequest,
   encodeSetPhoneControlRequest,
   encodePhoneAllowRequest,
@@ -46,6 +47,7 @@ import {
   HOST_OP_SET_CUSHION_POLICY,
   HOST_OP_SET_ABR_FLOOR,
   HOST_OP_SET_USB_CLASS,
+  HOST_OP_SET_USB_HIRES,
   HOST_OP_SET_USB_HIDE,
   HOST_OP_ASSIGN,
   HOST_OP_DELETE_EFFECT,
@@ -215,7 +217,10 @@ export class LibraryController {
   /** `true` once `opsAvailable()` and this specific `HOST_OP` op is set in `op_mask` (design section 8). */
   private opAvailable(op: number): boolean {
     if (!this.opsAvailable()) return false;
-    const v2 = this.session.statusStore.getSnapshot().info?.v2;
+    const info = this.session.statusStore.getSnapshot().info;
+    // Op 32 is past the u32 `op_mask`: it is offered iff GET_INFO says the 96 kHz setting is supported.
+    if (op === HOST_OP_SET_USB_HIRES) return info?.usbHires?.supported === true;
+    const v2 = info?.v2;
     return !!v2 && opMaskSupports(v2.opMask, op);
   }
 
@@ -266,6 +271,16 @@ export class LibraryController {
   /** Asks for a USB audio class (1 = UAC1, 2 = UAC2). The dongle starts a trial and restarts; there is no library re-read. */
   async setUsbClass(cls: number): Promise<OpOutcome> {
     return this.runOp(HOST_OP_SET_USB_CLASS, (seq) => encodeSetUsbClassRequest(seq, cls));
+  }
+
+  /** `true` when GET_INFO says the dongle has the 96 kHz setting (info_ver 12, `usbHires.supported`). */
+  usbHiresAvailable(): boolean {
+    return this.opAvailable(HOST_OP_SET_USB_HIRES);
+  }
+
+  /** Turns 96 kHz audio on or off (op 32). Like op 27 it starts a trial and restarts the dongle; over Bluetooth it can be `tryLater`. */
+  async setUsbHires(on: boolean): Promise<OpOutcome> {
+    return this.runOp(HOST_OP_SET_USB_HIRES, (seq) => encodeSetUsbHiresRequest(seq, on));
   }
 
   /** `true` when GET_INFO carries the hide state (info_ver 9) and the firmware takes SET_USB_HIDE. */

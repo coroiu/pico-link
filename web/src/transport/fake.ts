@@ -1,10 +1,10 @@
 import { encodeHomeSnapshotForTest, emptyHomeSnapshot, TELEMETRY_PAGE_HOME } from "../proto/telemetry";
 import type { HomeSnapshot } from "../proto/telemetry";
 import { encodeDeviceInfoForTest, INFO_FEATURE_ESP_UPDATER, INFO_FEATURE_HEADLESS, INFO_FEATURE_HW_BUTTON, INFO_FEATURE_VOICE } from "../proto/info";
-import type { DeviceInfoInput, EspInfo, PhoneControlInfo, UsbClassInfo, UsbHideInfo } from "../proto/info";
+import type { DeviceInfoInput, EspInfo, PhoneControlInfo, UsbClassInfo, UsbHideInfo, UsbHiresInfo } from "../proto/info";
 import { decodePresetBlob, emptyLibrarySnapshot, encodeLibrarySnapshotForTest, encodePresetBlob } from "../proto/library";
 import type { LibraryDevice, LibraryEffect, LibraryPhones, LibrarySnapshot, Preset } from "../proto/library";
-import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, HOST_OP_SET_BRIGHTNESS, HOST_OP_SET_BUTTON_MAP, HOST_OP_SET_DEVICE_CODEC, HOST_OP_SET_CUSHION_POLICY, HOST_OP_SET_ABR_FLOOR, HOST_OP_SET_USB_CLASS, HOST_OP_SET_USB_HIDE, HOST_OP_SET_PHONE_CONTROL, HOST_OP_PHONE_ALLOW, HOST_OP_PHONE_FORGET, PHONE_FORGET_ALL, CUSHION_OPTIONS, ABR_FLOOR_OPTIONS, HOST_OP_SET_VOICE_MODE, OpError } from "../proto/ops";
+import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, HOST_OP_SET_BRIGHTNESS, HOST_OP_SET_BUTTON_MAP, HOST_OP_SET_DEVICE_CODEC, HOST_OP_SET_CUSHION_POLICY, HOST_OP_SET_ABR_FLOOR, HOST_OP_SET_USB_CLASS, HOST_OP_SET_USB_HIDE, HOST_OP_SET_USB_HIRES, HOST_OP_SET_PHONE_CONTROL, HOST_OP_PHONE_ALLOW, HOST_OP_PHONE_FORGET, PHONE_FORGET_ALL, CUSHION_OPTIONS, ABR_FLOOR_OPTIONS, HOST_OP_SET_VOICE_MODE, OpError } from "../proto/ops";
 import type { OpStatus } from "../proto/ops";
 import { encodeRadioSnapshotForTest } from "../proto/radio";
 import type { ConnectFailureReason, ConnectOutcomeResult, RadioScanEntry, RadioSnapshot } from "../proto/radio";
@@ -62,6 +62,16 @@ export interface FakeTransportOptions {
    * and, like the firmware, presents the card again at once when it is turned Off while hidden.
    */
   usbHide?: UsbHideInfo;
+  /**
+   * Report GET_INFO v12's `usb_hires` byte and take `SET_USB_HIRES` (op 32; needs `enableLibrary` and `usbClass`). With no
+   * `onUsbHires` the fake plays the change in place: a pending trial at once, committed 3 s later. `supported: false` is a
+   * dongle that reports the byte but not the setting (the op answers UnknownOp).
+   */
+  usbHires?: UsbHiresInfo;
+  /** Called for each accepted op 32; tests drive `setUsbHiresState` themselves. Replaces the in-place play. */
+  onUsbHires?: (on: boolean) => void;
+  /** A `kind: "ble"` fake refuses op 27 and op 32 like a dongle that just started (the 60 s uptime rule). */
+  refuseUsbSwitchOverBle?: boolean;
   /** Report GET_INFO v11's `phone_control` byte and take `SET_PHONE_CONTROL` (needs `enableLibrary`). Like the firmware, op 31 sets the saved flag and nothing else. */
   phoneControl?: PhoneControlInfo;
   /**
@@ -149,6 +159,7 @@ export class FakeTransport implements Transport {
   private readonly seededConnectedAddr: string | null;
   private usbClass: UsbClassInfo | null;
   private usbHide: UsbHideInfo | null;
+  private usbHires: UsbHiresInfo | null;
   private phoneControl: PhoneControlInfo | null;
 
   setSlowedForAudio(on: boolean): void {
@@ -162,6 +173,7 @@ export class FakeTransport implements Transport {
     if (this.kind === "ble") this.slowedForAudio = createStore(options.slowedForAudio ?? false);
     this.usbClass = options.usbClass ?? null;
     this.usbHide = options.usbHide ?? null;
+    this.usbHires = options.usbHires ?? null;
     this.phoneControl = options.phoneControl ?? null;
     this.esp = options.esp;
     this.library = { cushionPolicy: 1, abrFloor: 1, ...(options.library ?? { ...emptyLibrarySnapshot(1), presetsReady: true }) };
@@ -257,6 +269,7 @@ export class FakeTransport implements Transport {
       const bytes = encodeDeviceInfoForTest(this.infoInput());
       // The firmware acks the one-shot `last_result` on a full-length reply.
       if (this.usbClass && length >= bytes.length && this.usbClass.lastResult !== 0) this.usbClass = { ...this.usbClass, lastResult: 0 };
+      if (this.usbHires?.lastRevert && length >= bytes.length) this.usbHires = { ...this.usbHires, lastRevert: false };
       return sliceView(bytes, length);
     }
 
@@ -315,6 +328,10 @@ export class FakeTransport implements Transport {
       base.usbHide = this.usbHide;
       base.v2 = { ...base.v2, opMask: (base.v2.opMask | (1 << HOST_OP_SET_USB_HIDE)) >>> 0 };
     }
+    if (this.usbHires && base.v2 && this.usbClass) {
+      base.infoVer = Math.max(base.infoVer, 12);
+      base.usbHires = this.usbHires;
+    }
     if (this.phoneControl && base.v2) {
       base.infoVer = Math.max(base.infoVer, 11);
       base.phoneControl = this.phoneControl;
@@ -355,6 +372,23 @@ export class FakeTransport implements Transport {
   /** Test and demo seam: what GET_INFO reports for the USB class from now on. */
   setUsbClassState(next: UsbClassInfo): void {
     this.usbClass = next;
+  }
+
+  /** Test and demo seam: what GET_INFO reports for the 96 kHz toggle from now on. */
+  setUsbHiresState(next: UsbHiresInfo): void {
+    this.usbHires = next;
+  }
+
+  private playUsbHires(on: boolean): void {
+    const h = this.usbHires;
+    const u = this.usbClass;
+    if (!h || !u || on === h.on) return;
+    this.usbHires = { ...h, pending: true };
+    this.usbClass = { ...u, trial: u.committed };
+    setTimeout(() => {
+      this.usbHires = { ...h, on, offered: on, pending: false };
+      this.usbClass = { active: u.committed, committed: u.committed, trial: 0, lastResult: 1 };
+    }, 3000);
   }
 
   private playUsbSwitch(cls: number): void {
@@ -488,6 +522,21 @@ export class FakeTransport implements Transport {
         done();
         return;
       }
+      case HOST_OP_SET_USB_HIRES: {
+        if (!this.usbHires?.supported || !this.usbClass) {
+          rejected(OpError.UnknownOp);
+          return;
+        }
+        if (this.kind === "ble" && this.options.refuseUsbSwitchOverBle) throw new BleRefusedError("request 0x20 declined for now");
+        if (req.length < 5 || (req[4] !== 0 && req[4] !== 1)) {
+          rejected(OpError.InvalidRequest);
+          return;
+        }
+        if (this.options.onUsbHires) this.options.onUsbHires(req[4] === 1);
+        else this.playUsbHires(req[4] === 1);
+        done();
+        return;
+      }
       case HOST_OP_SET_USB_HIDE: {
         if (!this.usbHide) {
           rejected(OpError.UnknownOp);
@@ -559,6 +608,7 @@ export class FakeTransport implements Transport {
           rejected(OpError.UnknownOp);
           return;
         }
+        if (this.kind === "ble" && this.options.refuseUsbSwitchOverBle) throw new BleRefusedError("request 0x1b declined for now");
         if (req[4] !== 1 && req[4] !== 2 && !(req[4] === 3 && ((this.options.usbModesSupported ?? 0) & (1 << 3)) !== 0)) {
           rejected(OpError.InvalidRequest);
           return;
