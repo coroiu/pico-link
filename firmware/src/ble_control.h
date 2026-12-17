@@ -34,6 +34,9 @@ bool pl_ble_control_connected(void);
 void pl_ble_control_debug_params(uint16_t itv_min, uint16_t itv_max, uint16_t latency, uint16_t timeout);
 // BLESTAT: log link params, target, request/update counters and round-trip p50/p95.
 void pl_ble_control_debug_stat(void);
+// BLEBONDS: log each LE bond slot (index + 2-byte IRK prefix). BLEFORGET <idx|all> in
+// debug_remote.c uses pl_ble_control_request_forget.
+void pl_ble_control_debug_bonds(void);
 #endif
 
 // --- phones (bead pico-link-l838.4), thread-context API -----------------------------

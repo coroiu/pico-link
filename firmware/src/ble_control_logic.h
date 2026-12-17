@@ -327,8 +327,14 @@ static inline void pl_ble_hello_encode(
 // May this link use rpc_in / rpc_out? Encrypted (security level >= 2) AND bonded,
 // or the temporary dev flag. A link that is merely encrypted (an unbonded Just
 // Works session) is NOT enough: bonding is what the l838.4 window controls.
-static inline bool pl_ble_link_authorised(bool encrypted, bool bonded, bool dev_open) {
-    return dev_open || (encrypted && bonded);
+//
+// Bead l838.22.11: BTstack does not hold an SC Just Works pairing for the dongle's
+// confirm (the bond is stored at SMP completion), so `unapproved` gates the link
+// in the application: true from the moment a held confirm begins until it is
+// accepted (or the link ends). An unapproved link is never authorised, however
+// encrypted and bonded it looks.
+static inline bool pl_ble_link_authorised(bool encrypted, bool bonded, bool dev_open, bool unapproved) {
+    return dev_open || (encrypted && bonded && !unapproved);
 }
 
 // --- 4. advertising ---------------------------------------------------------------
@@ -775,9 +781,12 @@ typedef enum {
 
 // The Just Works request, design 2026-12-17 4.2, first match wins. Only the live
 // link (s_con) may ever pair: a refused second link that is still up for a moment
-// must not be confirmed.
+// must not be confirmed. `known_identity`: the phone resolves to an already-bonded
+// slot (it lost its key and re-pairs): it is held and gated like a new phone, but
+// it already owns a slot, so it is never counted twice against PL_BLE_PHONE_MAX.
 static inline pl_ble_pair_decision_t pl_ble_pair_decide(
-    bool is_live_link, bool enabled, bool window_open, uint8_t bonded_count, bool cooldown_active
+    bool is_live_link, bool enabled, bool window_open, uint8_t bonded_count, bool cooldown_active,
+    bool known_identity
 ) {
     if (!is_live_link) {
         return PL_BLE_PAIR_DECLINE_OTHER_LINK;
@@ -785,7 +794,7 @@ static inline pl_ble_pair_decision_t pl_ble_pair_decide(
     if (!enabled) {
         return PL_BLE_PAIR_DECLINE_OFF;
     }
-    if (bonded_count >= PL_BLE_PHONE_MAX) {
+    if (!known_identity && bonded_count >= PL_BLE_PHONE_MAX) {
         return PL_BLE_PAIR_DECLINE_FULL;
     }
     if (window_open) {
@@ -942,6 +951,41 @@ static inline pl_ble_answer_t pl_ble_confirm_answer(const pl_ble_confirm_t *c, u
 #define PL_BLE_CONFIRM_REQ_VALID (1u << 16)
 static inline uint32_t pl_ble_confirm_req_pack(uint8_t gen, bool accept) {
     return PL_BLE_CONFIRM_REQ_VALID | (accept ? 0x100u : 0u) | gen;
+}
+
+// --- 7b. bond cleanup for a pairing that was never approved (bead l838.22.11) ----------
+//
+// The SMP bond exists (le_device_db slot, keys in the TLV bank) as soon as pairing
+// completes, before anyone pressed the dongle's button. Whatever ends that without
+// an accept must remove it, or a stranger keeps a slot and is authorised later
+// without approval. The hold itself is application gating plus this removal.
+
+typedef enum {
+    PL_BLE_BOND_NONE = 0, // no bond was created (pairing failed): nothing to do
+    PL_BLE_BOND_KEEP,     // approved (accept, open window, dev flag): the bond stays
+    PL_BLE_BOND_REMOVE,   // never approved: remove the slot, then disconnect
+    PL_BLE_BOND_WAIT,     // pairing done, the confirm is still held: decide at its end
+} pl_ble_bond_verdict_t;
+
+// SM_EVENT_PAIRING_COMPLETE for the live link. `approved` = a window/dev accept
+// or a confirm accept already happened for this pairing; `window_open` = the 60 s
+// window is open now; `confirm_active` = the held confirm is still waiting.
+static inline pl_ble_bond_verdict_t pl_ble_pairing_complete_verdict(
+    bool success, bool approved, bool window_open, bool confirm_active
+) {
+    if (!success) {
+        return PL_BLE_BOND_NONE;
+    }
+    if (approved || window_open) {
+        return PL_BLE_BOND_KEEP;
+    }
+    return confirm_active ? PL_BLE_BOND_WAIT : PL_BLE_BOND_REMOVE;
+}
+
+// How a held confirm ended. Only an accept keeps the bond; timeout, ignore,
+// supersede/abandon, disconnect during the hold and phone control Off all remove it.
+static inline bool pl_ble_end_keeps_bond(bool accepted) {
+    return accepted;
 }
 
 // Why a request ended without an accept (debug counters and logs).

@@ -1023,6 +1023,22 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     }
                 } else if (strcmp(s_line, "BLESTAT") == 0) {
                     pl_ble_control_debug_stat();
+                } else if (strcmp(s_line, "BLEBONDS") == 0) {
+                    pl_ble_control_debug_bonds();
+                } else if (strncmp(s_line, "BLEFORGET ", 10) == 0) {
+                    // "BLEFORGET <idx|all>": remove LE bond(s); applied within ~250 ms.
+                    if (strcmp(s_line + 10, "all") == 0) {
+                        pl_ble_control_request_forget(0xFFu);
+                        pl_log("debug-remote: BLEFORGET all\r\n");
+                    } else {
+                        const long idx = strtol(s_line + 10, NULL, 10);
+                        if (idx >= 0 && idx < 31 && s_line[10] >= '0' && s_line[10] <= '9') {
+                            pl_ble_control_request_forget((uint8_t)idx);
+                            pl_log("debug-remote: BLEFORGET %ld\r\n", idx);
+                        } else {
+                            pl_log("debug-remote: BLEFORGET needs <idx|all>\r\n");
+                        }
+                    }
 #endif
                 } else if (strncmp(s_line, "RBLOG ", 6) == 0) {
                     s_rblog = strtol(s_line + 6, NULL, 10) != 0;

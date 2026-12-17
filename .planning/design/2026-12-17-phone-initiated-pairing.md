@@ -78,6 +78,32 @@ stranger cause TLV flash writes and erases (wear, plus the flash-write audio sta
 transiently fill slots. **Hold the SMP.** Keep the alternative as the fallback only if
 the hardware proof shows Android abandons a held confirm before 15 s (proof item P2).
 
+**Correction (bead l838.22.11, hardware 2026-12-17).** The paragraph above is wrong for an
+LE Secure Connections responder: BTstack does NOT hold Just Works until
+`sm_just_works_confirm()`. `SM_EVENT_JUST_WORKS_REQUEST` is informational, SMP completes
+by itself and the bond is stored (TLV flash write) before anyone presses the button;
+`sm_bonding_decline()` after completion is a no-op. The hold is therefore application
+gating plus bond removal, not an SM hold:
+- **Gate (A).** From the moment a confirm begins until its accept, the link is
+  unauthorised (`pl_ble_link_authorised(..., unapproved)`): rpc_in/CCC writes are refused
+  with the unbonded-link error, notifications are cancelled, hello shows no BONDED bit.
+  The accept clears the gate before any ATT request can be served. Window (op 28),
+  dev-open and already-bonded reconnects never set it. The 15 s hold, cooldown and
+  generation logic are unchanged.
+- **Cleanup (B).** Every end that is not an accept (timeout, ignore, supersede, disconnect
+  during the hold, Off, SMP failure) removes the bond just created
+  (`le_device_db_remove(idx)`, slot taken before the disconnect), so no slot is consumed
+  and nothing is authorised later without approval. A `PAIRING_COMPLETE` success with no
+  accepted confirm and no open window also removes the bond and disconnects. Cost: one TLV
+  delete (flash page write) per declined attempt, bounded by the cooldown; the audio stall
+  the alternative above feared is accepted for strangers because the cooldown caps it.
+- **Known identity.** A phone that lost its key re-pairs against a bond the dongle still
+  holds (BTstack resolves its IRK to a slot). It is held and gated like a new phone, is
+  not counted twice against `PL_BLE_PHONE_MAX` (`known_identity` in `pl_ble_pair_decide`),
+  and when not accepted its old bond is removed too (the phone has lost the key anyway).
+- Numeric Comparison (a real SM hold) was not adopted: headless boards cannot show a code.
+- Debug remote: `BLEBONDS` lists slot + 2-byte IRK prefix; `BLEFORGET <idx|all>` removes.
+
 ### 2.2 Second request, phone cancels
 
 - One LE link at a time (`pl_ble_accept_connection`): a second phone cannot connect while
@@ -338,6 +364,10 @@ Phones list screens on display boards (its LED and prompt parts are covered here
 8. Off from the phone: the link drops after the reply; page shows the copy.
 9. Op 28 from USB: pairs with no press.
 10. Pimoroni: modal appears over Home and over the screensaver; Allow pairs, Ignore declines.
+11. (l838.22.11) While the confirm is pending the page gets no RPC access (requests refused,
+    hello not BONDED); after a 15 s timeout or Ignore `BLEBONDS` shows the slot gone and
+    the count unchanged; a bonded phone that lost its key re-pairs only on a press, and a
+    declined re-pair leaves no stale bond.
 
 ## 12. Risks
 
