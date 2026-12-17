@@ -1086,6 +1086,20 @@ int main(void) {
         }
     }
 
+    // Bead pico-link-l838.22.4: push the PL:S:14 phone-control flag into core. Only
+    // while Off: On is core's default. (C applied it to BLE in pl_ble_control_init.)
+    {
+        uint8_t boot_phone_control;
+        if (pl_persist_boot_phone_control(&boot_phone_control)) {
+            struct PlEvent event = {
+                .version = PL_EVENT_ABI_VERSION,
+                .tag = PL_EVENT_TAG_PHONE_CONTROL_LOADED,
+                .payload = {.phone_control = {.on = boot_phone_control}},
+            };
+            pl_ui_push_event(ui, event);
+        }
+    }
+
     // Bead pico-link-g40i.4: push the PL:S:11 button map into core. No record
     // leaves core's defaults. All boards: a restored backup carries it.
     {

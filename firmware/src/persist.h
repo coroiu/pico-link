@@ -413,6 +413,13 @@ bool pl_persist_boot_usb_hide(uint8_t *on);
 void pl_persist_request_usb_hide(uint8_t on);
 void pl_persist_execute_pending_usb_hide_write(void);
 
+// Bead pico-link-l838.22.4: same three-call shape for PL:S:14, "Phone control" (1 = On,
+// the default). No record means On. boot_ always fills *on (1 when absent) and
+// returns true only while Off, i.e. only when core has something to be told.
+bool pl_persist_boot_phone_control(uint8_t *on);
+void pl_persist_request_phone_control(uint8_t on);
+void pl_persist_execute_pending_phone_control_write(void);
+
 // Bead pico-link-g40i.4: the same for PL:S:11, the hardware button's action ids
 // [single, double, hold]. C never interprets them.
 bool pl_persist_boot_button_map(uint8_t map[3]);
@@ -667,6 +674,10 @@ typedef enum {
 // card while no headphones are connected). A new record: no schema bump, absent
 // means Off.
 #define PL_PERSIST_INDEX_USB_HIDE 13u
+// Bead pico-link-l838.22.4: PL:S:14, "Phone control" (1 = On, 0 = Off: no BLE
+// advertising and no phone link; bonds are kept). A new record: no schema bump,
+// absent means On.
+#define PL_PERSIST_INDEX_PHONE_CONTROL 14u
 // Bead pico-link-ryw.15: PL:S:3, a FOURTH, independent record under
 // PL_PERSIST_KIND_SETTINGS -- the durable preset-id high-water mark. Own
 // index (3), own version byte (PL_PERSIST_PRESET_NEXT_ID_VERSION in

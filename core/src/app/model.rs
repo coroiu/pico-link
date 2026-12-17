@@ -402,6 +402,10 @@ pub struct BtModel {
     /// backup and HOST_OP 30.
     pub usb_hide: bool,
     pub(crate) usb_hide_save_pending: bool,
+    /// Settings > "Phone control" (bead `pico-link-l838.22.4`), default On. C
+    /// owns the BLE gate and applies the value; core mirrors it for HOST_OP 28/31,
+    /// the backup and the screen row (S3).
+    pub phone_control: bool,
     /// The USB audio class state C last reported (bead `pico-link-53wk.5`).
     /// All zero until C reports; the Settings row is hidden while unknown.
     pub usb_class: super::usb_class::UsbClassStatus,

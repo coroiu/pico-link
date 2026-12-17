@@ -76,6 +76,9 @@ impl App {
             Event::UsbHideLoaded { on } => {
                 self.set_usb_hide(on == 1);
             }
+            Event::PhoneControlLoaded { on } => {
+                self.set_phone_control(on != 0);
+            }
             Event::ButtonMapLoaded { single, double, hold } => {
                 self.set_button_map(ButtonMap::from_wire([single, double, hold]));
             }

@@ -132,7 +132,7 @@ describe("restore round trip with real fixture bytes", () => {
     const planned = await restorePlan(session, loaded, FAST);
     expect(planned.ok).toBe(true);
     if (!planned.ok) return;
-    expect(planned.value.planToken).toBe(0xa5bd);
+    expect(planned.value.planToken).toBe(0xe6df);
     expect(planned.value.devices.map((d) => [d.name, d.decision, d.needsPairing, d.effect])).toEqual([
       ["XM5", "newKeyless", true, null],
       ["Pixel Buds", "newKeyless", true, "Warm"],

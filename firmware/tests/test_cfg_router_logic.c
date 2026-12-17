@@ -316,7 +316,27 @@ static void test_info_esp_fields(void) {
     assert(out[31] == 0);
 }
 
+// l838.22.4: a phone can only turn Phone control Off. The guard looks at transport, op and
+// body only, so On over BLE is refused in every state: enabled, and inside the Off drop
+// window (setting already Off, link still up).
+static void test_ble_phone_control_guard(void) {
+    const uint8_t on[5] = {1, PL_CFG_HOST_OP_SET_PHONE_CONTROL, 7, 0, 1};
+    const uint8_t off[5] = {1, PL_CFG_HOST_OP_SET_PHONE_CONTROL, 7, 0, 0};
+    const uint8_t bad[5] = {1, PL_CFG_HOST_OP_SET_PHONE_CONTROL, 7, 0, 2};
+    const uint8_t other[5] = {1, PL_CFG_HOST_OP_SET_USB_HIDE, 7, 0, 1};
+    for (int state = 0; state < 2; state++) { // 0 = enabled, 1 = Off drop pending: same answer
+        assert(pl_cfg_ble_phone_control_refused(PL_CFG_XPORT_BLE, on, 5));
+        assert(pl_cfg_ble_phone_control_refused(PL_CFG_XPORT_BLE, bad, 5));
+        assert(pl_cfg_ble_phone_control_refused(PL_CFG_XPORT_BLE, on, 4)); // no body: refused
+        assert(!pl_cfg_ble_phone_control_refused(PL_CFG_XPORT_BLE, off, 5));
+        assert(!pl_cfg_ble_phone_control_refused(PL_CFG_XPORT_USB, on, 5));
+        assert(!pl_cfg_ble_phone_control_refused(PL_CFG_XPORT_BLE, other, 5));
+        assert(!pl_cfg_ble_phone_control_refused(PL_CFG_XPORT_BLE, on, 1));
+    }
+}
+
 int main(void) {
+    test_ble_phone_control_guard();
     test_decide();
     test_clamp();
     test_mailbox_states();

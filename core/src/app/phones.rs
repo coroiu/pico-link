@@ -213,6 +213,40 @@ mod tests {
         assert!(!app.can_allow_phone());
     }
 
+    /// Bead `pico-link-l838.22.4`: op 31 sets and queues once, an unchanged value
+    /// queues nothing, a bad body is refused, no BLE control is `UNKNOWN_OP`, and
+    /// op 28 is `NOT_READY` while Off (bonds untouched: op 29 still works).
+    #[test]
+    fn phone_control_op_31_gates_op_28_and_queues_one_command() {
+        let mut app = booted();
+        assert!(app.model().phone_control, "default On");
+        assert_eq!(op(&mut app, 31, &[0]), (2, 2), "UNKNOWN_OP without BLE control");
+        report(&mut app, false, &[1]);
+        assert_eq!(op(&mut app, 31, &[1]), (1, 0));
+        assert!(drain(&mut app).is_empty(), "unchanged: nothing queued");
+        assert_eq!(op(&mut app, 31, &[2]), (2, crate::app::host_op::OpError::InvalidRequest as u8));
+        assert_eq!(op(&mut app, 31, &[]), (2, crate::app::host_op::OpError::InvalidRequest as u8));
+        assert_eq!(op(&mut app, 31, &[0]), (1, 0));
+        assert!(!app.model().phone_control);
+        assert!(matches!(drain(&mut app).as_slice(), [Command::SetPhoneControl { on: false }]));
+        assert_eq!(op(&mut app, 28, &[]), (2, crate::app::host_op::OpError::NotReady as u8));
+        assert!(drain(&mut app).is_empty());
+        assert_eq!(op(&mut app, 29, &[1]), (1, 0), "forget still works while Off");
+        assert_eq!(op(&mut app, 31, &[1]), (1, 0));
+        assert!(matches!(drain(&mut app).as_slice(), [Command::PhoneForget { slot: 1 }, Command::SetPhoneControl { on: true }]));
+        assert_eq!(op(&mut app, 28, &[]), (1, 0));
+    }
+
+    #[test]
+    fn the_boot_load_seeds_phone_control_without_a_command() {
+        let mut app = booted();
+        app.handle_event(Event::PhoneControlLoaded { on: 0 });
+        assert!(!app.model().phone_control);
+        assert!(drain(&mut app).is_empty());
+        app.handle_event(Event::PhoneControlLoaded { on: 1 });
+        assert!(app.model().phone_control);
+    }
+
     #[test]
     fn forget_checks_the_slot_and_accepts_all() {
         let mut app = booted();

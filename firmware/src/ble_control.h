@@ -58,6 +58,16 @@ void pl_ble_control_request_allow(void);
 // otherwise it is declined and dropped. Stale generations are ignored. Applied
 // within ~250 ms.
 void pl_ble_control_request_confirm(uint8_t gen, bool accept);
+// Bead pico-link-l838.22.4: turn phone control On or Off (thread context; applied
+// within ~250 ms). Off declines a pending request, closes the window, stops
+// advertising and drops the phone link once the BLE reply has been notified (or
+// after 1 s). Bonds are kept; On restores every phone. Safe to call with the value
+// already in force.
+void pl_ble_control_set_enabled(bool on);
+// The setting as last requested (so a GET_INFO read right after a change is not stale).
+bool pl_ble_control_enabled(void);
+// True while a phone request waits for a human on the dongle (the published snapshot).
+bool pl_ble_control_confirm_pending(void);
 // Forget a phone by slot; 0xFF = every phone. Disconnects it if connected.
 void pl_ble_control_request_forget(uint8_t slot);
 // Copy the latest snapshot; returns its generation (changes whenever the snapshot

@@ -458,6 +458,12 @@ static void test_allow_list(void) {
     // dag6.6: op 30 (SET_USB_HIDE) is allowed over BLE, unguarded, and stays in the BLE op_mask.
     assert(pl_cfg_xport_allows(PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, PL_CFG_HOST_OP_SET_USB_HIDE));
     assert((pl_cfg_xport_op_mask(PL_CFG_XPORT_BLE, 1u << PL_CFG_HOST_OP_SET_USB_HIDE) >> PL_CFG_HOST_OP_SET_USB_HIDE) & 1u);
+    // l838.22.4: op 31 (SET_PHONE_CONTROL) is allowed over BLE, unguarded, and stays in the BLE op_mask.
+    assert(pl_cfg_xport_allows(PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, PL_CFG_HOST_OP_SET_PHONE_CONTROL));
+    assert((pl_cfg_xport_op_mask(PL_CFG_XPORT_BLE, 1u << PL_CFG_HOST_OP_SET_PHONE_CONTROL) >> PL_CFG_HOST_OP_SET_PHONE_CONTROL) & 1u);
+    // Off: no advertising whatever the window or bonds say.
+    assert(pl_ble_adv_decide(false, true, false, false) == PL_BLE_ADV_OFF);
+    assert(pl_ble_adv_decide(true, false, false, false) == PL_BLE_ADV_SLOW);
     assert(pl_cfg_xport_allows(PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, 200));
     // op_mask filtering.
     uint32_t all = 0x0FFFFFFEu; // ops 1..27

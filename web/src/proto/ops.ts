@@ -41,6 +41,8 @@ export const HOST_OP_SET_ABR_FLOOR = 26;
 export const HOST_OP_SET_USB_CLASS = 27;
 /** "Hide USB audio": remove the sound card from the computer while no headphones are connected. Allowed over BLE; never restarts the dongle. */
 export const HOST_OP_SET_USB_HIDE = 30;
+/** "Phone control": On lets phones find and pair with the dongle, Off stops advertising and drops the phone link (bonds are kept). Allowed over BLE, where only Off matters; only a cable turns it back on. */
+export const HOST_OP_SET_PHONE_CONTROL = 31;
 export const USB_CLASS_OPTIONS = [
   { id: 1, name: "UAC1" },
   { id: 2, name: "UAC2" },
@@ -185,6 +187,14 @@ export function encodeSetDeviceCodecRequest(seq: number, addr: string, codecId: 
 export function encodeSetUsbHideRequest(seq: number, on: boolean): Uint8Array {
   const out = new Uint8Array(REQ_HEADER_LEN + 1);
   writeReqHeader(out, HOST_OP_SET_USB_HIDE, seq, 0);
+  out[REQ_HEADER_LEN] = on ? 1 : 0;
+  return out;
+}
+
+/** Sets a state, never toggles. */
+export function encodeSetPhoneControlRequest(seq: number, on: boolean): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 1);
+  writeReqHeader(out, HOST_OP_SET_PHONE_CONTROL, seq, 0);
   out[REQ_HEADER_LEN] = on ? 1 : 0;
   return out;
 }

@@ -23,6 +23,7 @@
 #include "board.h"
 #include "cfg_router.h"
 #include "fault.h"
+#include "persist.h"
 #include "usb_pump.h"
 
 // Debug-only dev switch (CMake PL_BLE_DEV_OPEN, needs PL_DEBUG_REMOTE): treat every
@@ -63,9 +64,15 @@ static int s_bonded_at_pair_start;
 static bool s_revoked; // the connected phone's bond was forgotten: link no longer authorised
 static uint64_t s_unauth_since_us, s_last_active_us;
 static volatile uint8_t s_req_allow;
-// Bead pico-link-l838.22.3: the held Just Works confirm (design 2026-12-17). Phone
-// control is always On until S2 adds the setting.
+// Bead pico-link-l838.22.3: the held Just Works confirm (design 2026-12-17).
+// Bead pico-link-l838.22.4: s_enabled is the applied "Phone control" setting
+// (BTstack context), loaded from PL:S:14 in pl_ble_control_init; s_setting_on is
+// the requested value, readable from any context.
 static bool s_enabled = true;
+static volatile uint8_t s_setting_on = 1;
+static volatile uint8_t s_req_enable; // 0 none, 1 = On, 2 = Off
+static bool s_off_drop; // Off was applied with a phone linked: drop it
+static uint64_t s_off_drop_deadline_us;
 static pl_ble_confirm_t s_confirm;
 static hci_con_handle_t s_confirm_con = HCI_CON_HANDLE_INVALID;
 static pl_ble_cooldown_t s_cooldown;
@@ -189,6 +196,22 @@ uint32_t pl_ble_control_phones(pl_ble_phones_t *out) {
     uint32_t gen = s_pub_gen;
     restore_interrupts(irq);
     return gen;
+}
+
+void pl_ble_control_set_enabled(bool on) {
+    __atomic_store_n(&s_setting_on, on ? 1 : 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_req_enable, on ? 1 : 2, __ATOMIC_RELEASE);
+}
+
+bool pl_ble_control_enabled(void) {
+    return __atomic_load_n(&s_setting_on, __ATOMIC_ACQUIRE) != 0;
+}
+
+bool pl_ble_control_confirm_pending(void) {
+    uint32_t irq = save_and_disable_interrupts();
+    bool pending = s_pub.confirm_gen != 0;
+    restore_interrupts(irq);
+    return pending;
 }
 
 void pl_ble_control_request_allow(void) {
@@ -798,7 +821,7 @@ static void timer_handler(btstack_timer_source_t *ts) {
     }
 #endif
     if (__atomic_exchange_n(&s_req_allow, 0, __ATOMIC_ACQ_REL) != 0) {
-        if (s_working && pl_ble_can_open_window((uint8_t)le_device_db_count())) {
+        if (s_working && s_enabled && pl_ble_can_open_window((uint8_t)le_device_db_count())) {
             pl_ble_window_open(&s_window, now);
             pl_ble_cooldown_reset(&s_cooldown); // an op 28 window starts the rate limit over
             s_adv_applied = (pl_ble_adv_t)0xFF;
@@ -809,7 +832,39 @@ static void timer_handler(btstack_timer_source_t *ts) {
                 pl_log("ble: security request sent\r\n");
             }
         } else {
-            pl_log("ble: allow request refused (%s)\r\n", s_working ? "slots full" : "stack down");
+            pl_log("ble: allow request refused (%s)\r\n", !s_working ? "stack down" : !s_enabled ? "phone control off" : "slots full");
+        }
+    }
+    uint8_t enable = __atomic_exchange_n(&s_req_enable, 0, __ATOMIC_ACQ_REL);
+    // An On request only ever comes from USB or the screen (op 31 On over BLE is refused
+    // in cfg_router.c); it cancels a pending Off drop below because s_enabled turns true.
+    if (enable == 1 && !s_enabled) {
+        s_enabled = true;
+        pl_ble_cooldown_reset(&s_cooldown);
+        s_adv_applied = (pl_ble_adv_t)0xFF;
+        s_phones_dirty = true;
+        pl_log("ble: phone control ON\r\n");
+    } else if (enable == 2 && s_enabled) {
+        // Design 4.6: decline any pending request, close the window, stop advertising
+        // (apply_adv sees s_enabled false) and drop the live link. Bonds stay.
+        s_enabled = false;
+        confirm_decline(PL_BLE_END_OFF, "ended by phone control off");
+        pl_ble_window_close(&s_window);
+        pl_ble_cooldown_reset(&s_cooldown); // the Off was not a stranger failing
+        s_phones_dirty = true;
+        if (s_con != HCI_CON_HANDLE_INVALID) {
+            s_off_drop = true;
+            s_off_drop_deadline_us = now + 1000000ull; // the BLE reply gets 1 s to go out
+        }
+        pl_log("ble: phone control OFF\r\n");
+    }
+    if (s_off_drop) {
+        if (s_con == HCI_CON_HANDLE_INVALID || s_enabled) {
+            s_off_drop = false;
+        } else if (!s_tx.active || now >= s_off_drop_deadline_us) {
+            s_off_drop = false;
+            pl_log("ble: dropping link (phone control off)\r\n");
+            gap_disconnect(s_con);
         }
     }
     uint32_t answer = __atomic_exchange_n(&s_req_confirm, 0, __ATOMIC_ACQ_REL);
@@ -888,6 +943,15 @@ void pl_ble_control_init(void) {
     void *tlv_ctx = NULL;
     btstack_tlv_get_instance(&tlv_impl, &tlv_ctx);
     le_device_db_tlv_configure(tlv_impl, tlv_ctx);
+
+    // Bead pico-link-l838.22.4: the persisted setting, applied before the first tick
+    // (pl_persist_init has run). No record = On.
+    {
+        uint8_t on = 1;
+        (void)pl_persist_boot_phone_control(&on);
+        s_enabled = on != 0;
+        s_setting_on = s_enabled ? 1 : 0;
+    }
 
     sm_init();
     publish_phones(); // the first snapshot also tells core there is BLE control

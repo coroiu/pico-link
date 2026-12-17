@@ -37,6 +37,7 @@
 _Static_assert(PL_ESP_VER_UNKNOWN == PL_CFG_ESP_VER_UNKNOWN && PL_ESP_VER_OK == PL_CFG_ESP_VER_OK && PL_ESP_VER_NO_BANNER == PL_CFG_ESP_VER_NO_BANNER, "pl_esp_ver_state_t drifted from the cfg_router_logic mapping");
 #endif
 #if PL_BLE_CONTROL
+#include "ble_control.h"
 #include "ble_control_logic.h"
 #endif
 
@@ -584,6 +585,13 @@ pl_cfg_status_t pl_cfg_out_complete(pl_cfg_transport_t transport, uint8_t reques
         (void)pl_mbx_abort_owner(&s_mbx, transport);
         return PL_CFG_ST_USB_ONLY;
     }
+    // Bead pico-link-l838.22.4: a phone can only turn Phone control Off (op 31 On over
+    // BLE is refused, so the Off drop window cannot be cancelled by the phone).
+    if (request == PL_CFG_REQ_HOST_OP && pl_cfg_ble_phone_control_refused(transport, s_mailbox_buf, len)) {
+        pl_log("ble: op 31 On over BLE refused\r\n");
+        (void)pl_mbx_abort_owner(&s_mbx, transport);
+        return PL_CFG_ST_REFUSED;
+    }
 #if PL_BLE_CONTROL
     // Bead pico-link-l838.11: op 27 is allowed over BLE but rate-limited by
     // uptime (usb_class_logic.h) so a phone cannot reboot-loop the dongle.
@@ -750,6 +758,11 @@ pl_cfg_result_t pl_cfg_route(
         // info_ver 9 append (bead pico-link-dag6.6). Read-only: the setting and the
         // personality being presented right now.
         info.usb_hide = (uint8_t)((pl_usb_hide_enabled() ? PL_CFG_USB_HIDE_ENABLED : 0u) | (pl_usb_presence_hidden() ? PL_CFG_USB_HIDE_HIDDEN : 0u));
+        // info_ver 11 append (bead pico-link-l838.22.4). Zero where BLE control is not built.
+#if PL_BLE_CONTROL
+        info.phone_control = (uint8_t)((pl_ble_control_enabled() ? PL_CFG_PHONE_CONTROL_ON : 0u) |
+                                       (pl_ble_control_confirm_pending() ? PL_CFG_PHONE_CONTROL_CONFIRM : 0u));
+#endif
         pl_cfg_result_t r = reply(&info, (uint16_t)sizeof(info), wLength, reply_buf, reply_cap);
         // Only a reply long enough to carry last_result consumes the one-shot.
         // (Set at build time, not at the status stage: delivery is not

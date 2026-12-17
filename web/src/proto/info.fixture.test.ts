@@ -226,3 +226,32 @@ describe("decodeDeviceInfo vs fixtures/telemetry/info-v10.bin", () => {
     expect(decodeDeviceInfo(out)!.usbClass!.lastTrial).toBe(3);
   });
 });
+
+// info_ver 11 (bead pico-link-l838.22.4): v10 plus `phone_control` (102 bytes).
+describe("decodeDeviceInfo vs fixtures/telemetry/info-v11.bin", () => {
+  it("decodes the phone control byte and keeps every v10 field", () => {
+    const bytes = fixtureBytes("info-v11.bin");
+    const fixture = fixtureJson<{ wire_len: number; phone_control: number; op_mask: number }>("info-v11.json");
+    expect(bytes.byteLength).toBe(fixture.wire_len);
+    expect(bytes.byteLength).toBe(102);
+    const d = decodeDeviceInfo(bytes)!;
+    expect(d.infoVer).toBe(11);
+    expect(d.phoneControl).toEqual({ enabled: true, confirmPending: true });
+    expect(d.v2!.opMask).toBe(fixture.op_mask);
+    expect((d.v2!.opMask >>> 31) & 1).toBe(1);
+    expect(d.usbClass!.lastTrial).toBe(3);
+    expect(d.usbHide).toEqual({ enabled: true, hidden: true });
+  });
+
+  it("each bit reads on its own; a v10 reply, or a v11 reply cut one byte short, has no phone control state", () => {
+    const b = fixtureBytes("info-v11.bin").slice();
+    b[101] = 1;
+    expect(decodeDeviceInfo(b)!.phoneControl).toEqual({ enabled: true, confirmPending: false });
+    b[101] = 2;
+    expect(decodeDeviceInfo(b)!.phoneControl).toEqual({ enabled: false, confirmPending: true });
+    b[101] = 0;
+    expect(decodeDeviceInfo(b)!.phoneControl).toEqual({ enabled: false, confirmPending: false });
+    expect(decodeDeviceInfo(fixtureBytes("info-v10.bin"))!.phoneControl).toBeUndefined();
+    expect(decodeDeviceInfo(fixtureBytes("info-v11.bin").slice(0, 101))!.phoneControl).toBeUndefined();
+  });
+});

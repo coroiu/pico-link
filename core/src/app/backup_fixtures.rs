@@ -132,6 +132,7 @@ fn source<'a>(presets: &'a PresetStore, paired: &'a [PairedDevice]) -> BackupSou
         brightness: ScreenBrightness::P50,
         audio_warnings: false,
         usb_hide: false,
+        phone_control: true,
         button_map: super::hw_button::ButtonMap::default(),
         usb_class: 0,
         presets,
@@ -335,8 +336,8 @@ fn layout_constants_match_the_design() {
     // Design sec 4.1 originally said 46 (max 1080 B); corrected to 47 (max 1086 B, 1089 B with the brightness setting, 1090 B with the view brightness percent) because the fields it lists sum to 47
     // (6 addr + 1 name_len + 32 name + 4 mru + 1 ldac + 2 preset + 1 flags).
     assert_eq!(DEVICE_REC_LEN, 47);
-    assert_eq!(BACKUP_MAX_LEN, 1113);
-    assert_eq!(BACKUP_MAX_LEN, 24 + 45 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
+    assert_eq!(BACKUP_MAX_LEN, 1116);
+    assert_eq!(BACKUP_MAX_LEN, 24 + 48 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
 }
 
 #[test]
