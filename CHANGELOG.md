@@ -12,20 +12,19 @@ embeds this file in the release manifest.
 ## [0.20.0] - 2026-12-18
 
 ### Added
-- Pairing a phone now starts on the phone. Tap Pair on the phone, then press the dongle's button within 15 seconds.
-- On the Pimoroni Pico Plus 2 W, the screen asks Allow or Ignore instead.
-- Phone control, a new setting, on by default. Off stops Bluetooth to phones. Paired phones stay paired.
-- Turn Phone control on or off in Settings on a board with a screen, or on the web Dongle page over USB.
-- A phone can turn Phone control off, but only a cable or the screen turns it back on.
+- Phone control, a new setting, on by default. Turn it off to stop Bluetooth to phones. Paired phones stay paired.
+- Turn Phone control on or off in Settings on a board with a screen, or on the web Dongle page over USB. A phone can turn it off, but only a cable or the screen turns it back on.
 - The web Dongle page has a Phones card. It lists paired phones and has Forget, Forget all phones and Let the next phone in.
-- After two failed requests, the dongle stops taking new phones for a minute. The wait grows with each further failure, up to 10 minutes.
+- After two failed pairing requests, the dongle stops taking new phones for a minute. The wait grows with each further failure, up to 10 minutes.
 - Phone control doesn't work on the custom board yet.
 
 ### Changed
+- You now start phone pairing on the phone. Tap Pair on the phone, then press the dongle's button within 15 seconds. On a board without a screen (the Pico 2 W), that's all.
+- On the Pimoroni Pico Plus 2 W, choose Allow on the screen instead of pressing the button.
+- The press-the-button-twice phone pairing is gone.
 - New button defaults. A single press is Voice mode, a double press is Play / pause, and a hold is Pair new headphones.
-- On a Pico 2 W still on the default settings, a single press changes from Play / pause to Voice mode.
-- Boards where you changed the buttons keep your settings.
-- The press-the-button-twice phone pairing is gone. Pair a phone from the phone instead.
+- If you changed the buttons, your settings stay.
+- On a Pico 2 W still on the default settings, a single press now starts Voice mode. It used to play or pause.
 
 ## [0.19.0] - 2026-12-17
 
