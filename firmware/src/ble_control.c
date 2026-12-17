@@ -60,6 +60,16 @@ static btstack_timer_source_t s_timer;
 // BTstack context (consumed in timer_handler).
 static pl_ble_window_t s_window;
 static bool s_pairing;
+// Bead l838.22.11: BTstack stores the SC Just Works bond at pairing complete without
+// waiting for sm_just_works_confirm, so the dongle gates in the application.
+// s_link_unapproved: a held confirm began for the live link and has not been
+// accepted; link_authorised is false meanwhile. s_pair_approved: this pairing was
+// approved (window/dev accept or confirm accept). s_unapproved_slot: the le_device_db
+// slot the unapproved pairing created (-1 none), cached because the connection is
+// gone from SM by the time a disconnect is seen.
+static bool s_link_unapproved;
+static bool s_pair_approved;
+static int s_unapproved_slot = -1;
 static int s_bonded_at_pair_start;
 static bool s_revoked; // the connected phone's bond was forgotten: link no longer authorised
 static uint64_t s_unauth_since_us, s_last_active_us;
@@ -109,6 +119,7 @@ static uint64_t s_req_start_us; // arrival of the request being answered; 0 = no
 static pl_ble_conn_params_t s_dbg_ovr;
 static volatile uint8_t s_dbg_ovr_req; // 0 none, 1 set s_dbg_ovr, 2 clear
 static volatile uint8_t s_dbg_stat_req;
+static volatile uint8_t s_dbg_bonds_req;
 #endif
 
 bool pl_ble_control_le_ok(void) {
@@ -131,7 +142,7 @@ static bool link_authorised(hci_con_handle_t con) {
     // sets, so it is LEVEL_0 on every LE connection. gap_encryption_key_size()
     // consults the SM connection on LE and is non-zero exactly when it is encrypted.
     bool enc = gap_encryption_key_size(con) != 0;
-    return pl_ble_link_authorised(enc, gap_bonded(con), PL_BLE_DEV_OPEN != 0);
+    return pl_ble_link_authorised(enc, gap_bonded(con), PL_BLE_DEV_OPEN != 0, s_link_unapproved);
 }
 
 // --- advertising ---------------------------------------------------------------
@@ -253,6 +264,10 @@ static void confirm_finish(bool accepted, pl_ble_end_t why, const char *what) {
     uint64_t now = now_us();
     uint32_t ms = pl_ble_elapsed_ms(s_confirm.start_us, now);
     if (accepted) {
+        // Approved before any ATT request can be served (same BTstack context).
+        s_link_unapproved = false;
+        s_pair_approved = true;
+        s_unapproved_slot = -1;
         pl_ble_confirm_stats_accept(&s_conf_stats, ms);
         pl_ble_cooldown_reset(&s_cooldown);
     } else {
@@ -266,6 +281,24 @@ static void confirm_finish(bool accepted, pl_ble_end_t why, const char *what) {
     publish_phones();
 }
 
+// Remove the bond a never-approved pairing created (bead l838.22.11). Take the slot
+// BEFORE any disconnect: after it the connection is gone from SM. The removal is
+// one TLV delete (a flash page write, no erase until bank compaction); the
+// cooldown bounds how often an attacker can cause it, and the freed slot keeps
+// declined attempts from exhausting PL_BLE_PHONE_MAX.
+static void drop_unapproved_bond(hci_con_handle_t con) {
+    int idx = s_unapproved_slot;
+    if (idx < 0 && con != HCI_CON_HANDLE_INVALID) {
+        idx = sm_le_device_index(con);
+    }
+    s_unapproved_slot = -1;
+    if (idx >= 0 && slot_used(idx, NULL)) {
+        le_device_db_remove(idx);
+        pl_log("ble: unapproved bond slot %d removed\r\n", idx);
+    }
+    publish_phones();
+}
+
 // Decline the held confirm and drop the link (ignored, timed out, switched off).
 static void confirm_decline(pl_ble_end_t why, const char *what) {
     hci_con_handle_t h = s_confirm_con;
@@ -273,6 +306,8 @@ static void confirm_decline(pl_ble_end_t why, const char *what) {
         return;
     }
     confirm_finish(false, why, what);
+    s_link_unapproved = true; // stays gated until the link is gone
+    drop_unapproved_bond(h);
     if (h != HCI_CON_HANDLE_INVALID) {
         sm_bonding_decline(h);
         gap_disconnect(h);
@@ -547,6 +582,9 @@ static void on_connected(hci_con_handle_t h, uint16_t interval, uint8_t latency)
     s_con = h;
     s_revoked = false;
     s_pairing = false;
+    s_link_unapproved = false;
+    s_pair_approved = false;
+    s_unapproved_slot = -1;
     s_unauth_since_us = s_last_active_us = now_us();
     s_phones_dirty = true;
     s_mtu = 23;
@@ -578,6 +616,12 @@ static void on_disconnected(uint8_t reason) {
         pl_log("ble: confirm abandoned by disconnect reason=0x%02x\r\n", reason);
         confirm_finish(false, PL_BLE_END_ABANDONED, "abandoned (link lost)");
     }
+    if (s_link_unapproved) {
+        drop_unapproved_bond(HCI_CON_HANDLE_INVALID); // cached slot: SM no longer knows the handle
+    }
+    s_link_unapproved = false;
+    s_pair_approved = false;
+    s_unapproved_slot = -1;
     s_con = HCI_CON_HANDLE_INVALID;
     pl_ble_rx_reset(&s_rx);
     pl_ble_tx_cancel(&s_tx);
@@ -713,26 +757,39 @@ static void sm_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t size
     case SM_EVENT_PAIRING_STARTED:
         if (sm_event_pairing_started_get_handle(packet) == s_con) {
             s_pairing = true;
+            s_pair_approved = false;
             s_unauth_since_us = now_us(); // a human taps "Pair": longer allowance
         }
         break;
     case SM_EVENT_JUST_WORKS_REQUEST: {
         hci_con_handle_t h = sm_event_just_works_request_get_handle(packet);
         int bonded = le_device_db_count();
+        // A phone that lost its key re-pairs against a bond we still hold (BTstack resolved
+        // its IRK to a slot): it is held like a new phone, not counted twice, and its old
+        // bond goes if it is not accepted.
+        int known_slot = sm_le_device_index(h);
         pl_ble_pair_decision_t d = pl_ble_pair_decide(
-            h == s_con, s_enabled, window_open(), (uint8_t)bonded, pl_ble_cooldown_active(&s_cooldown, now_us())
+            h == s_con, s_enabled, window_open(), (uint8_t)bonded, pl_ble_cooldown_active(&s_cooldown, now_us()),
+            known_slot >= 0
         );
         if (PL_BLE_DEV_OPEN || d == PL_BLE_PAIR_ACCEPT) {
             s_bonded_at_pair_start = bonded;
+            s_pair_approved = true;
+            s_link_unapproved = false;
             sm_just_works_confirm(h);
             pl_log("ble: pairing accepted (window)\r\n");
         } else if (d == PL_BLE_PAIR_PENDING) {
-            // Hold the confirm for a human on the dongle (design 2.1): nothing is
-            // written to flash until they say yes.
+            // Hold the confirm for a human on the dongle (design 2.1). BTstack does NOT
+            // wait for it on an SC responder: the bond is stored at pairing complete,
+            // so the link is gated (s_link_unapproved) and the bond removed unless accepted.
             if (s_confirm.active) {
                 confirm_finish(false, PL_BLE_END_ABANDONED, "superseded by a new request");
+                drop_unapproved_bond(h);
             }
             s_bonded_at_pair_start = bonded;
+            s_pair_approved = false;
+            s_unapproved_slot = known_slot >= 0 ? known_slot : -1;
+            s_link_unapproved = true; // no RPC until the accept (link_authorised)
             s_confirm_con = h;
             uint8_t gen = pl_ble_confirm_begin(&s_confirm, now_us());
             s_cooldown.last_us = s_confirm.start_us;
@@ -760,20 +817,35 @@ static void sm_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t size
             s_pairing = false;
             s_unauth_since_us = now_us();
         }
-        if (status == ERROR_CODE_SUCCESS) {
-            // The window admits one pairing: close it on any completed pairing, also a
-            // re-pair of an already-bonded identity (the db count does not grow then).
-            if (h == s_con && s_window.open) {
-                pl_ble_window_close(&s_window);
-                pl_log("ble: allow window closed (pairing complete)\r\n");
-            }
-        } else if (h == s_con) {
+        pl_ble_bond_verdict_t bv = pl_ble_pairing_complete_verdict(
+            status == ERROR_CODE_SUCCESS, s_pair_approved || PL_BLE_DEV_OPEN != 0, s_window.open, s_confirm.active
+        );
+        if (h != s_con) {
+            // A refused second link: not ours to approve or clean up.
+        } else if (bv == PL_BLE_BOND_NONE) {
             if (s_confirm.active) {
                 pl_log("ble: confirm abandoned by SMP failure status=%u reason=%u\r\n", status,
                        sm_event_pairing_complete_get_reason(packet));
                 confirm_finish(false, PL_BLE_END_ABANDONED, "abandoned (pairing failed)");
             }
             gap_disconnect(h);
+        } else if (bv == PL_BLE_BOND_WAIT) {
+            s_unapproved_slot = sm_le_device_index(h); // the bond exists; remove it unless accepted
+        } else if (bv == PL_BLE_BOND_REMOVE) {
+            pl_log("ble: pairing complete without approval: removing bond\r\n");
+            s_link_unapproved = true;
+            drop_unapproved_bond(h);
+            gap_disconnect(h);
+        } else {
+            // KEEP. The window admits one pairing: close it on any completed pairing, also a
+            // re-pair of an already-bonded identity (the db count does not grow then).
+            if (s_confirm.active) {
+                confirm_finish(true, PL_BLE_END_IGNORED, "approved (window opened during the hold)");
+            }
+            if (s_window.open) {
+                pl_ble_window_close(&s_window);
+                pl_log("ble: allow window closed (pairing complete)\r\n");
+            }
         }
         s_phones_dirty = true;
         break;
@@ -826,6 +898,29 @@ void pl_ble_control_debug_params(uint16_t itv_min, uint16_t itv_max, uint16_t la
 void pl_ble_control_debug_stat(void) {
     __atomic_store_n(&s_dbg_stat_req, 1, __ATOMIC_RELEASE);
 }
+
+void pl_ble_control_debug_bonds(void) {
+    __atomic_store_n(&s_dbg_bonds_req, 1, __ATOMIC_RELEASE);
+}
+
+// BLEBONDS: slot index and the first two IRK bytes only; never a full key or address.
+static void debug_bonds(void) {
+    int max = le_device_db_max_count();
+    int n = 0;
+    for (int i = 0; i < max; i++) {
+        int addr_type = BD_ADDR_TYPE_UNKNOWN;
+        bd_addr_t addr;
+        sm_key_t irk;
+        le_device_db_info(i, &addr_type, addr, irk);
+        if (addr_type == BD_ADDR_TYPE_UNKNOWN) {
+            continue;
+        }
+        pl_log("ble: bond slot=%d irk=%02x%02x.. live=%d\r\n", i, irk[0], irk[1],
+               s_con != HCI_CON_HANDLE_INVALID && sm_le_device_index(s_con) == i);
+        n++;
+    }
+    pl_log("ble: bonds %d of %d\r\n", n, PL_BLE_PHONE_MAX);
+}
 #endif
 
 static void timer_handler(btstack_timer_source_t *ts) {
@@ -842,6 +937,9 @@ static void timer_handler(btstack_timer_source_t *ts) {
     }
     if (__atomic_exchange_n(&s_dbg_stat_req, 0, __ATOMIC_ACQ_REL) != 0) {
         debug_stat();
+    }
+    if (__atomic_exchange_n(&s_dbg_bonds_req, 0, __ATOMIC_ACQ_REL) != 0) {
+        debug_bonds();
     }
 #endif
     if (__atomic_exchange_n(&s_req_allow, 0, __ATOMIC_ACQ_REL) != 0) {
