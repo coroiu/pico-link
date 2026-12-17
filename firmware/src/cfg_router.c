@@ -707,6 +707,14 @@ pl_cfg_result_t pl_cfg_route(
         info.op_proto = PL_CFG_OP_PROTO_VERSION;
         info.mailbox_len = PL_CONFIG_MAILBOX_LEN;
         info.op_mask = pl_cfg_xport_op_mask(transport, PL_CFG_OP_MASK);
+#if PL_BLE_CONTROL
+        // Bead pico-link-l838.6.1: PHONE_ALLOW/PHONE_FORGET are compile-time in the
+        // mask but only real when the controller does LE (an ESP32 on the BR/EDR-only
+        // 1.1.0 image does not).
+        if (!pl_ble_control_le_ok()) {
+            info.op_mask &= ~((1u << 28) | (1u << 29) | (1u << 31));
+        }
+#endif
         info.library_max_len = PL_CFG_LIBRARY_MAX_LEN;
         // info_ver 3 append (bead pico-link-vu67.7).
         info.backup_max_len = PL_CFG_BACKUP_MAX_LEN;
@@ -716,6 +724,11 @@ pl_cfg_result_t pl_cfg_route(
                         (PL_BOARD_HAS_BOOTSEL_BUTTON ? PL_CFG_FEATURE_HW_BUTTON : 0) |
                         (PL_BOARD_HAS_DISPLAY ? 0 : PL_CFG_FEATURE_HEADLESS) |
                         (PL_BLE_CONTROL ? PL_CFG_FEATURE_BLE : 0);
+#if PL_BLE_CONTROL
+        if (!pl_ble_control_le_ok()) {
+            info.features &= (uint8_t)~PL_CFG_FEATURE_BLE;
+        }
+#endif
         if (transport == PL_CFG_XPORT_BLE) {
             info.features &= (uint8_t)~PL_CFG_FEATURE_ESP_UPDATER;
         }
@@ -742,8 +755,10 @@ pl_cfg_result_t pl_cfg_route(
         // BLE values stay 0 (from the memset) when BLE is not built.
         info.transport = (uint8_t)transport;
 #if PL_BLE_CONTROL
-        info.ble_proto = PL_BLE_PROTO;
-        info.phone_max = PL_BLE_PHONE_MAX;
+        if (pl_ble_control_le_ok()) {
+            info.ble_proto = PL_BLE_PROTO;
+            info.phone_max = PL_BLE_PHONE_MAX;
+        }
 #endif
         // info_ver 8 append (bead pico-link-l9py.3). Read-only, so not filtered
         // per transport.
@@ -760,8 +775,11 @@ pl_cfg_result_t pl_cfg_route(
         info.usb_hide = (uint8_t)((pl_usb_hide_enabled() ? PL_CFG_USB_HIDE_ENABLED : 0u) | (pl_usb_presence_hidden() ? PL_CFG_USB_HIDE_HIDDEN : 0u));
         // info_ver 11 append (bead pico-link-l838.22.4). Zero where BLE control is not built.
 #if PL_BLE_CONTROL
-        info.phone_control = (uint8_t)((pl_ble_control_enabled() ? PL_CFG_PHONE_CONTROL_ON : 0u) |
-                                       (pl_ble_control_confirm_pending() ? PL_CFG_PHONE_CONTROL_CONFIRM : 0u));
+        // Without LE the setting reads as unavailable (0), like a build without BLE.
+        if (pl_ble_control_le_ok()) {
+            info.phone_control = (uint8_t)((pl_ble_control_enabled() ? PL_CFG_PHONE_CONTROL_ON : 0u) |
+                                           (pl_ble_control_confirm_pending() ? PL_CFG_PHONE_CONTROL_CONFIRM : 0u));
+        }
 #endif
         pl_cfg_result_t r = reply(&info, (uint16_t)sizeof(info), wLength, reply_buf, reply_cap);
         // Only a reply long enough to carry last_result consumes the one-shot.
