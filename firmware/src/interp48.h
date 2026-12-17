@@ -40,15 +40,19 @@
 #define PL_INTERP48_WORK_FRAMES_MAX PL_INTERP48_WORK_FRAMES(PL_INTERP48_MAX_OUT_FRAMES)
 
 // Declared worst case for one 128-output-frame block, microseconds; feeds a2dp.c's
-// quiesce _Static_assert. Derivation: 64 input frames x 16 pairs = 1024 loop
-// iterations at ~13 cycles = 13k cycles + ~1k cycles of memcpy/saturate = ~14k
-// cycles = ~95 us at 150 MHz, XIP-free (SRAM code and data): HALF of decim96's
-// 180 us compute for the same 128-frame block, because the polyphase only filters
-// one of the two output phases. The inflation terms are decim96's (IRQ preemption,
-// SRAM-bank contention, measured window max 475 us on 180 us compute = 2.6x):
-// 3.2x the compute is 300 us. Not measured on a device yet: H5 reads the window
-// max from the `interp48_win_max_us` report line and must show it under this.
-#define PL_INTERP48_WORST_CASE_US 300u
+// quiesce _Static_assert and the dwell_over_bound anomaly gate. Derivation:
+// 64 input frames x 16 pairs = 1024 loop iterations at ~13 cycles = 13k cycles +
+// ~1k cycles of memcpy/saturate = ~14k cycles = ~95 us at 150 MHz, XIP-free (SRAM
+// code and data): half of decim96's compute for the same block, because the
+// polyphase only filters one of the two output phases. Measured (f1rf.16.13, H5b,
+// 2026-12-17, Pico 2 W, XM3 LDAC 990 at codec 96k, host 48k, 10 min): mean 90 us,
+// per-1-s window max up to 379 us (203 of 593 windows over 200, 24 over 300;
+// 0 resync_drops/ovr/und). The window max is inflated by IRQ preemption on core1
+// and SRAM-bank contention, not by compute. The original 300 us (3.2x compute)
+// was exceeded, so it is now 500 us = 1.32x the worst observed, the same margin
+// decim96 carries (468 us observed vs 600 declared = 1.28x). The two converters
+// are exclusive, so a2dp.c asserts 2000+2000+300+500 = 4800 us < 5000 us.
+#define PL_INTERP48_WORST_CASE_US 500u
 
 typedef struct {
     int16_t hist[PL_INTERP48_HIST_FRAMES * 2u]; // last 31 input frames of the previous block
