@@ -15,6 +15,7 @@
 #include "tusb.h"
 
 #include "pcm_ring.h"
+#include "rate_switch_logic.h"
 #include "uac1_status_logic.h"
 #include "uac_req_logic.h"
 #include "usb_class.h"
@@ -34,6 +35,11 @@
 // in the Hi-res class). `current_sample_rate` is 0 until the host SETs one, and
 // reads as the class rate until then.
 static uint32_t current_sample_rate;
+
+// Bead pico-link-f1rf.16.2: the runtime ring-rate switch's latch/serve state
+// (rate_switch_logic.h). Seeded by pl_usb_audio_rate_init() once main() has set
+// the boot ring rate; until then cur_hz is 0 and every latch is a real change.
+static pl_rate_sw_t s_rate_sw;
 #define N_SAMPLE_RATES 1u
 
 // +1 for the master channel (channel 0), per UAC2 feature unit convention.
@@ -149,6 +155,7 @@ static bool clock_set_request(uint8_t rhport, audio_control_request_t const *req
         return false; // Hi-res offers exactly one rate, and the ring is sized for it: STALL anything else
     }
     current_sample_rate = rate;
+    (void)pl_usb_audio_host_rate_changed(rate);
     return true;
 }
 
@@ -381,7 +388,11 @@ bool tud_audio_rx_done_pre_read_cb(uint8_t rhport, uint16_t n_bytes_received, ui
     s_rx_bytes_total += n_bytes_received;
     // Bead pico-link-f1rf.3: one nominal 1 ms packet at the ring rate
     // (192 B at 48 kHz, 384 at 96 kHz), not a literal.
-    if (n_bytes_received != pl_pcm_bytes_per_ms()) {
+    if (pl_rate_sw_switching(&s_rate_sw)) {
+        // f1rf.16.2: this packet is dropped (pl_usb_audio_task below), and its
+        // size means nothing against the ring's rate while that rate moves.
+        s_rate_sw.drops++;
+    } else if (n_bytes_received != pl_pcm_bytes_per_ms()) {
         s_rx_short_packets++;
     }
     return true;
@@ -404,6 +415,19 @@ void pl_usb_audio_task(void) {
         uint16_t chunk = avail > sizeof(scratch) ? (uint16_t)sizeof(scratch) : avail;
         uint16_t n = tud_audio_read(scratch, chunk);
         pcm_bytes_total += n;
+        if (pl_rate_sw_switching(&s_rate_sw)) {
+            // Bead pico-link-f1rf.16.2: a ring-rate switch is pending or being
+            // applied (the packets belong to the old rate, the new one, or a mix).
+            // Drain the FIFO so it does not back up, push nothing: the ring is
+            // flushed by the switch anyway, and the producer must not touch it
+            // while core0 changes its mask under it. Counted per packet in
+            // tud_audio_rx_done_pre_read_cb.
+            if (n < chunk) {
+                break;
+            }
+            avail = tud_audio_available();
+            continue;
+        }
         // Feed the USB<->Bluetooth PCM ring so a future consumer (M4's A2DP
         // media timer) can drain it -- nothing drains it yet in M3, see
         // pl_pcm_push's doc comment on frame-granular drop-when-full.
@@ -434,6 +458,37 @@ bool pl_usb_audio_streaming(void) {
 
 uint32_t pl_usb_audio_pcm_bytes_total(void) {
     return pcm_bytes_total;
+}
+
+// ---- Bead pico-link-f1rf.16.2: runtime ring-rate switch (see usb_audio.h) ----
+void pl_usb_audio_rate_init(uint32_t applied_hz) {
+    pl_rate_sw_init(&s_rate_sw, applied_hz);
+}
+
+bool pl_usb_audio_host_rate_changed(uint32_t hz) {
+    return pl_rate_sw_latch(&s_rate_sw, hz);
+}
+
+uint32_t pl_usb_audio_rate_take(uint32_t *seq) {
+    return pl_rate_sw_take(&s_rate_sw, seq);
+}
+
+void pl_usb_audio_rate_done(uint32_t seq, uint32_t hz) {
+    pl_rate_sw_done(&s_rate_sw, seq, hz);
+}
+
+void pl_usb_audio_rate_note_gap(uint32_t gap_ms) {
+    pl_rate_sw_note_gap(&s_rate_sw, gap_ms);
+}
+
+void pl_usb_audio_rate_stats(pl_usb_audio_rate_stats_t *out) {
+    out->switches = s_rate_sw.switches;
+    out->same_rate = s_rate_sw.same_rate;
+    out->rejected = s_rate_sw.rejected;
+    out->drops = s_rate_sw.drops;
+    out->last_gap_ms = s_rate_sw.last_gap_ms;
+    out->max_gap_ms = s_rate_sw.max_gap_ms;
+    out->switching = pl_rate_sw_switching(&s_rate_sw);
 }
 
 uint32_t pl_usb_audio_sample_rate(void) {

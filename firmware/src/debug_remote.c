@@ -24,6 +24,7 @@
 #include "tusb.h"
 
 #include "a2dp.h"
+#include "hardware/sync.h" // save_and_disable_interrupts (RATESW)
 #include "bt.h"
 #if PL_BLE_CONTROL
 #include "ble_control.h"
@@ -979,6 +980,23 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     pl_log("debug-remote: USBSWAP hidden=%d swapping=%d swaps=%u accepted=%d\r\n",
                            (int)pl_usb_presence_hidden(), (int)pl_usb_presence_swapping(),
                            pl_usb_presence_swap_count(), (int)accepted);
+                } else if (strcmp(s_line, "RATESW") == 0 || strncmp(s_line, "RATESW ", 7) == 0) {
+                    // Bead pico-link-f1rf.16.2 (H1): "RATESW 48" / "RATESW 96" injects a host
+                    // sample-rate change through the same latch the USB control callback uses
+                    // (usb_audio.c pl_usb_audio_host_rate_changed); the superloop then runs the
+                    // real ring flush + converter switch + re-prime. "RATESW" alone reads the
+                    // counters. NOTE: the host's actual stream does not change, so the audio is
+                    // at the wrong speed after an injected switch; this is a lever for the path
+                    // table, the gap and the counters, not for listening.
+                    bool accepted = false;
+                    if (s_line[6] == ' ') {
+                        const long v = strtol(s_line + 7, NULL, 10);
+                        const uint32_t hz = v == 48 ? 48000u : (v == 96 ? 96000u : (uint32_t)v);
+                        const uint32_t irq = save_and_disable_interrupts(); // the latch has one writer: the USB IRQ
+                        accepted = pl_usb_audio_host_rate_changed(hz);
+                        restore_interrupts(irq);
+                    }
+                    pl_a2dp_rate_log(accepted ? "RATESW-injected" : "RATESW");
                 } else if (strcmp(s_line, "USBHIDE") == 0 || strncmp(s_line, "USBHIDE ", 8) == 0) {
                     // Bead pico-link-dag6.4: toggle the hide-when-no-headphones
                     // setting (and resume the policy after a USBSWAP force).

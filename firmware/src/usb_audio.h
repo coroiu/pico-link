@@ -39,6 +39,37 @@ void pl_usb_audio_detach_reset(void);
 // rate, per this bead's acceptance criteria (not merely "it enumerated").
 uint32_t pl_usb_audio_pcm_bytes_total(void);
 
+// ---- Bead pico-link-f1rf.16.2 (H1): runtime ring-rate switch ----
+// Design .planning/design/2026-12-17-hires-as-setting.md sec 3; pure state in
+// rate_switch_logic.h. H2 (descriptors) routes UAC2 clock SET_CUR and the UAC1
+// sampling-frequency control into pl_usb_audio_host_rate_changed(); today only the
+// UAC2 clock SET_CUR calls it (single-rate classes, so it is always a no-op there),
+// and the debug-remote RATESW command injects a switch through the same entry.
+//
+// Seed with the boot ring rate (main(), right after pl_pcm_set_rate_hz).
+void pl_usb_audio_rate_init(uint32_t applied_hz);
+// IRQ-safe latch: the host selected sample rate `hz` (48000 / 96000; anything else
+// is counted and ignored). Latches only; the superloop applies it. From the latch
+// until the apply finishes, received packets are dropped. True when a switch is
+// now pending.
+bool pl_usb_audio_host_rate_changed(uint32_t hz);
+// Superloop: the pending rate and its sequence number, or 0. Pair with _done().
+uint32_t pl_usb_audio_rate_take(uint32_t *seq);
+void pl_usb_audio_rate_done(uint32_t seq, uint32_t hz);
+// A switch finished re-priming `gap_ms` after its latch (a2dp.c).
+void pl_usb_audio_rate_note_gap(uint32_t gap_ms);
+
+typedef struct {
+    uint32_t switches;    // rate changes applied since boot
+    uint32_t same_rate;   // latches that named the rate already applied
+    uint32_t rejected;    // latches naming a rate other than 48000 / 96000
+    uint32_t drops;       // USB packets dropped while a switch was pending
+    uint32_t last_gap_ms; // latch -> re-primed, last switch
+    uint32_t max_gap_ms;
+    bool switching;
+} pl_usb_audio_rate_stats_t;
+void pl_usb_audio_rate_stats(pl_usb_audio_rate_stats_t *out);
+
 // The currently negotiated sample rate (Hz) -- only one is offered for M3
 // (48000), but this reflects whatever the host's clock SET_CUR actually set,
 // which is the honest thing to report rather than the compile-time constant.

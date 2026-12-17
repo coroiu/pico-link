@@ -249,6 +249,15 @@ void pl_a2dp_poll_ldac_bitrate(struct PlUi *ui);
 // pl_ui_take_dsp_program. Single aligned word read, any context.
 uint32_t pl_a2dp_codec_rate_hz(void);
 
+// Bead pico-link-f1rf.16.2 (H1): runtime ring-rate switch. Superloop, every iteration:
+// applies a host sample-rate change latched by usb_audio.c (quiesce core1, flush the
+// ring, switch the ring rate, reset converter/servo/clock-ref, re-prime ~30 ms) and
+// logs the result. No Bluetooth restart. Cheap when idle.
+void pl_a2dp_rate_service(void);
+// One `a2dp: ratesw <why> ring=.. codec=.. path=.. switches=.. drops=.. gap_ms=..` line
+// (the counters that prove the switch). Thread context only (pl_log).
+void pl_a2dp_rate_log(const char *why);
+
 // Pushes StreamStatusChanged (USB input format, A2DP media state) when either
 // changes. Thread context, once per superloop iteration.
 void pl_a2dp_poll_stream_status(struct PlUi *ui);

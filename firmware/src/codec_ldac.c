@@ -12,6 +12,7 @@
 #include "codec_ldac.h"
 #include "ldac_rate_logic.h"
 #include "pcm_ring.h"
+#include "usb_class.h" // pl_usb_hires_offered
 
 #include <string.h>
 
@@ -68,8 +69,9 @@ static const uint8_t s_ldac_negotiated_info[8] = {
     LDACBT_SAMPLING_FREQ_048000,
     LDACBT_CHANNEL_MODE_STEREO,
 };
-// Bead pico-link-f1rf.5: the 96 kHz twin, offered only when the PCM ring runs
-// at 96 kHz (Hi-res USB) AND the sink's capability byte 6 has 0x04.
+// Bead pico-link-f1rf.5: the 96 kHz twin, offered only when this boot offers
+// 96 kHz to the host (f1rf.16.2: not the live ring rate) AND the sink's
+// capability byte 6 has 0x04.
 static const uint8_t s_ldac_negotiated_info_96k[8] = {
     0x2D, 0x01, 0x00, 0x00,
     0xAA, 0x00,
@@ -77,20 +79,22 @@ static const uint8_t s_ldac_negotiated_info_96k[8] = {
     LDACBT_CHANNEL_MODE_STEREO,
 };
 
-// Advertise 96 kHz in our local capabilities only in Hi-res. Called once,
-// before the stream endpoints are registered (a2dp.c); the ring rate is fixed
-// at boot, so 48 kHz builds keep advertising exactly the old bytes.
+// Advertise 96 kHz in our local capabilities only when this boot offers it
+// (pl_usb_hires_offered()). Called once, before the stream endpoints are
+// registered (a2dp.c). NOT keyed on the ring rate: that starts at 48 kHz and
+// follows the host at runtime (f1rf.16.2). Boots without the setting keep
+// advertising exactly the old bytes.
 void pl_codec_ldac_advertise_rate(void) {
-    s_ldac_capabilities[6] = pl_ldac_local_caps_byte6(pl_pcm_rate_hz());
+    s_ldac_capabilities[6] = pl_ldac_local_caps_byte6(pl_ldac_offered_max_rate_hz(pl_usb_hires_offered()));
 }
 
 static uint8_t pl_codec_ldac_select_config(const uint8_t *remote_info, uint8_t remote_len, const uint8_t **out_cfg) {
     if (remote_len < sizeof(s_ldac_negotiated_info) || memcmp(remote_info, s_ldac_negotiated_info, 6) != 0) {
         return 0;
     }
-    // Bead pico-link-f1rf.5: 96 kHz when the ring is 96 kHz and the sink has
-    // it, else 48 kHz (decimated from a 96 kHz ring). 48 kHz ring: unchanged.
-    const uint8_t fs_byte = pl_ldac_select_fs_byte(pl_pcm_rate_hz(), remote_info[6]);
+    // Bead pico-link-f1rf.5 / f1rf.16.2: 96 kHz when this boot offers 96 kHz and
+    // the sink has it, else 48 kHz (decimated when the host plays 96 kHz).
+    const uint8_t fs_byte = pl_ldac_select_fs_byte(pl_ldac_offered_max_rate_hz(pl_usb_hires_offered()), remote_info[6]);
     if (fs_byte == 0 || (remote_info[7] & LDACBT_CHANNEL_MODE_STEREO) == 0) {
         return 0;
     }
@@ -501,13 +505,13 @@ static bool pl_codec_ldac_init(
     pl_ldac_encoder_t *enc = (pl_ldac_encoder_t *)state;
     // `configuration` is the raw negotiated media codec information. Normally
     // exactly what select_config sent; kept as a hard guard.
-    // Bead pico-link-f1rf.3: the stream rate is whatever byte 6 names, but
-    // only the rate the PCM ring runs at is acceptable -- there is no
-    // resampler here. 48 kHz ring (every build today) => exactly the old
-    // "byte 6 == 48 kHz" test; a sink-initiated 96 kHz config on a 48 kHz
-    // stream stays rejected.
+    // Bead pico-link-f1rf.3 / f1rf.16.2: the stream rate is whatever byte 6
+    // names, acceptable only if the offered max rate can feed it (equal, or a
+    // converter exists: decim96 / interp48). A boot that does not offer 96 kHz
+    // keeps exactly the old "byte 6 == 48 kHz" test; a sink-initiated 96 kHz
+    // config there stays rejected.
     const uint32_t fs_hz = pl_ldac_fs_from_cfg_byte(configuration_len >= 7 ? configuration[6] : 0);
-    if (configuration_len < sizeof(s_ldac_negotiated_info) || !pl_ldac_fs_usable(pl_pcm_rate_hz(), fs_hz) ||
+    if (configuration_len < sizeof(s_ldac_negotiated_info) || !pl_ldac_fs_usable(pl_ldac_offered_max_rate_hz(pl_usb_hires_offered()), fs_hz) ||
         configuration[7] != LDACBT_CHANNEL_MODE_STEREO) {
         return false;
     }

@@ -40,7 +40,8 @@ int main(void) {
     assert(pl_rate_path(48000, 48000) == PL_RATE_PATH_DIRECT);
     assert(pl_rate_path(96000, 96000) == PL_RATE_PATH_DIRECT);
     assert(pl_rate_path(96000, 48000) == PL_RATE_PATH_DECIM_96_48);
-    assert(pl_rate_path(48000, 96000) == PL_RATE_PATH_UNSUPPORTED);
+    assert(pl_rate_path(48000, 96000) == PL_RATE_PATH_INTERP_48_96); // f1rf.16.2: was UNSUPPORTED; interp48 is the converter now (test_interp48.c)
+    assert(pl_rate_path(44100, 96000) == PL_RATE_PATH_UNSUPPORTED);
     assert(pl_rate_path(96000, 44100) == PL_RATE_PATH_UNSUPPORTED);
     assert(pl_rate_path(48000, 44100) == PL_RATE_PATH_UNSUPPORTED);
     assert(pl_rate_path(0, 48000) == PL_RATE_PATH_UNSUPPORTED);
