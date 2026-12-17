@@ -36,7 +36,19 @@ off-the-shelf boards, see [Hardware](#hardware).*
 This list describes the boards with a screen. The Pico 2 W has none, so there you
 see and manage these things in the web companion instead.
 
-- **Driverless USB audio in.** USB Audio Class 2, 16-bit / 48 kHz.
+- **Driverless USB audio in.** Three USB audio modes, set on the dongle or on
+  the web Dongle page. **Standard** (USB Audio Class 2, 16-bit / 48 kHz) is for
+  computers and is the default. **Compatible** (USB Audio Class 1) is for game
+  consoles and older devices; there the volume syncs one way, from the computer
+  or console to the dongle. **Hi-res** (USB Audio Class 2, 16-bit / 96 kHz) is
+  for 96 kHz music: LDAC runs at 96 kHz on headphones that support it, and other
+  headphones get 48 kHz. Hi-res needs a strong Bluetooth link and has only been
+  tried on macOS. The dongle restarts to apply a mode, and goes back to the old
+  one if the new one doesn't work.
+- **Hide USB audio** (off by default). Removes the dongle's sound card from the
+  computer 30 seconds after the last headphones disconnect, and brings it back
+  when headphones connect. Works in Standard and Compatible. Only tried on
+  macOS.
 - **LDAC out, with SBC fallback.** Adaptive bitrate steps down when the link
   gets congested, or you can fix the quality per headphone. aptX and aptX HD are
   also in the firmware for headphones that offer them, but have not had a
@@ -62,6 +74,11 @@ see and manage these things in the web companion instead.
   Split views. The idle view defaults to Split with the level meter and status
   bar on (Settings > Now playing).
 - **Screensaver**: black, dim or an animated aurora.
+- **Phone control over Bluetooth.** Open the web companion in Chrome on Android
+  and control the dongle without a cable. You pair the phone once, in a
+  60-second window you open from the dongle. It works on the Pimoroni board and
+  the Pico 2 W, and not yet on the custom board. The page updates about
+  once every 1-2 seconds, and the level meter isn't shown.
 - **[Web companion](https://picolink.coroiu.com/)**: live view, EQ editor,
   backup and firmware updates from the browser.
 
@@ -245,7 +262,8 @@ from its own screen. The Pico 2 W has no screen and is set up from this page.
   onto the page to import it.
 - **Dongle**: firmware install and update (including the ESP32 controller on the
   custom board), audio buffer and lowest Adaptive quality, the button and light
-  on a board without a screen, and backup and restore of sound profiles,
+  on a board without a screen, USB audio mode and Hide USB audio, and backup
+  and restore of sound profiles,
   headphone settings and device settings. Bluetooth pairings are not included,
   so restored headphones need pairing again.
 
@@ -288,7 +306,8 @@ what it is doing. There is no Windows or Linux version.
 
 ## Status
 
-Built and used on macOS. Windows and Linux hosts are not tested yet. This is a
+Built and used on macOS. Windows and Linux hosts are not tested yet. Hi-res and
+Hide USB audio have only been tried on macOS. This is a
 hobby project that moves quickly; the
 [releases page](https://github.com/coroiu/pico-link/releases) says what each
 version has and has not been tested for.
@@ -298,7 +317,7 @@ version has and has not been tested for.
 ### Firmware
 
 You need [pico-sdk](https://github.com/raspberrypi/pico-sdk) 2.1.1 (with its
-submodules), the Arm GNU toolchain (`arm-none-eabi-gcc` with newlib), CMake,
+submodules), the Arm GNU toolchain (`arm-none-eabi-gcc` with newlib; CI uses 15.2.rel1), CMake,
 Python 3 and Rust via `rustup` (the build adds the
 `thumbv8m.main-none-eabi` target itself).
 
@@ -323,8 +342,15 @@ cmake -S firmware -B firmware/build-pico2w -DCMAKE_BUILD_TYPE=Release -DPICO_BOA
 cmake --build firmware/build-pico2w -j
 ```
 
-Each produces `pico_link.uf2` in their build directory. Per-board pins and
+Each build produces a `.uf2` in its build directory. Per-board pins and
 settings are in [`firmware/src/board.h`](firmware/src/board.h).
+
+Two CMake options decide which USB and control features a build has:
+
+| Option | Default | Does |
+|--------|---------|------|
+| `PL_HIRES_USB` | ON, all boards | Offers the Hi-res USB audio mode |
+| `PL_BLE_CONTROL` | ON on boards with the CYW43 radio, OFF on the custom board | Phone control over Bluetooth; ON fails on the custom board |
 
 ### Desktop emulator
 
