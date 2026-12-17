@@ -294,7 +294,7 @@ describe("USB audio card: 96 kHz audio", () => {
     fireEvent.click(sw());
     const d = screen.getByTestId("usb-hires-confirm");
     expect(d).toHaveTextContent("Turn on 96 kHz audio?");
-    expect(d).toHaveTextContent("Only helps with 96 kHz music. Headphones that can't play 96 kHz get 48 kHz.");
+    expect(d).toHaveTextContent("Only helps with 96 kHz music. Headphones without 96 kHz LDAC get 48 kHz.");
     expect(d).toHaveTextContent("The dongle restarts. Audio stops for a few seconds.");
     expect(d).toHaveTextContent("96 kHz audio stays on once this computer starts using it. After two failed tries, the dongle turns it off.");
     expect(d).not.toHaveTextContent("new sound device");

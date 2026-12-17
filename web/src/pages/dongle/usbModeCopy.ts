@@ -39,7 +39,7 @@ export const USB_COPY = {
   hiresHelp:
     "Offers 96 kHz to your computer, which picks 48 or 96 kHz. Only helps with 96 kHz music. Headphones that play LDAC at 96 kHz get 96 kHz. Other headphones get 48 kHz. Works with Standard and Compatible.",
   hiresConfirmTitle: (on: boolean) => (on ? "Turn on 96 kHz audio?" : "Turn off 96 kHz audio?"),
-  hiresConfirmMeaning: "Only helps with 96 kHz music. Headphones that can't play 96 kHz get 48 kHz.",
+  hiresConfirmMeaning: "Only helps with 96 kHz music. Headphones without 96 kHz LDAC get 48 kHz.",
   hiresConfirmRevert: "96 kHz audio stays on once this computer starts using it. After two failed tries, the dongle turns it off.",
   hiresGo: (on: boolean) => (on ? "Turn on and restart" : "Turn off and restart"),
   hiresChecking: "Waiting for this computer to start using the dongle again.",
