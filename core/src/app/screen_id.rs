@@ -62,6 +62,12 @@ pub enum ScreenId {
     /// trusting `WizardPhase` alone (which C's dismiss timer arms on
     /// *every* successful connect, wizard-initiated or not).
     PairingWizard,
+    /// The phone-pairing Allow/Ignore modal for request generation `n` (bead
+    /// `pico-link-l838.22.5`). Owned by the generation: `App::set_phones` pops it when
+    /// the snapshot no longer shows `n`.
+    PhoneAsk(u8),
+    /// The 1.5 s "Phone allowed" message after Allow; `App::tick` pops it.
+    PhoneAllowed,
 }
 
 /// Which picker a [`ScreenId::Picker`] identifies -- distinguishes screens

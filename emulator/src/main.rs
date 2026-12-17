@@ -78,6 +78,8 @@ struct Args {
     knob: i16,
     /// `--knob-only`: no Left/Right, as on the custom board.
     knob_only: bool,
+    /// `--phone-ask`: a phone is asking to pair at startup (the Allow/Ignore modal).
+    phone_ask: bool,
 }
 
 fn parse_args() -> Args {
@@ -133,7 +135,8 @@ fn parse_args() -> Args {
     let volume = u8::try_from(number("--volume", 50).clamp(0, 100)).unwrap_or(50);
     let knob = number("--knob", 0);
     let knob_only = raw.iter().any(|a| a == "--knob-only");
-    Args { headless, dump_png, frames, width, height, battery, art_preview, xfade, voice, volume, knob, knob_only }
+    let phone_ask = raw.iter().any(|a| a == "--phone-ask");
+    Args { headless, dump_png, frames, width, height, battery, art_preview, xfade, voice, volume, knob, knob_only, phone_ask }
 }
 
 fn main() {
@@ -217,6 +220,11 @@ fn main() {
     let fake_voice = args.voice.as_deref().and_then(FakeVoice::from_name);
     if let Some(fake) = &fake_voice {
         fake.seed(&mut app);
+    }
+
+    if args.phone_ask {
+        // The phones snapshot as C reports it with request 1 held: pushes the modal, as on the device.
+        app.handle_event(Event::PhonesChanged { window_open: false, confirm_gen: 1, phones: Vec::new() });
     }
 
     let volume = FakeVolume::seed(&mut app, args.volume);

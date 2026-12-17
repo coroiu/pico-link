@@ -22,6 +22,7 @@ use crate::render::{Canvas, Action, ChromeContribution, FieldList, FieldRow, Foc
 
 use super::super::{Command, AbrFloorState, CushionPolicyState, DisplaySettingsState, ModelHandle, ScreenId, SettingsPickerKind};
 use super::help;
+use super::phone_ask;
 use super::usb_audio;
 use super::picker::{build_picker_view_screen_focused, build_picker_view_screen_with, PickerExtras, PickerOption};
 use crate::render::HelpRef;
@@ -62,6 +63,10 @@ const ROW_USB_AUDIO_KEY: ListItemKey = ListItemKey::from_u64(8);
 /// USB audio row (shown only with it).
 const ROW_USB_HIDE_KEY: ListItemKey = ListItemKey::from_u64(9);
 
+/// Bead `pico-link-l838.22.5`: the "Phone control" On/Off row, under Hide USB audio and above Debug
+/// (shown only when the build has BLE control: the phones snapshot is `Some`).
+const ROW_PHONE_CONTROL_KEY: ListItemKey = ListItemKey::from_u64(10);
+
 /// Bead `pico-link-d42g.4` (F4), Uma's 2026-09-25 UX design sec 3/6: the
 /// ABR floor options offered in the picker, **highest first**, each paired
 /// with its secondary-colour note. ONE const list so a failed by-ear rung
@@ -79,7 +84,7 @@ const SETTINGS_PROJECTION_SEED: u64 = 61;
 /// adds `LDAC MIN` directly under `BUFFER` (Uma's 2026-09-25 UX design sec
 /// 6: "Settings row 2"), always visible -- Settings has no device whose
 /// `QUALITY` could gate it.
-fn settings_rows(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str, audio_warnings: bool, usb_audio: Option<(&str, bool)>) -> Vec<FieldRow> {
+fn settings_rows(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str, audio_warnings: bool, usb_audio: Option<(&str, bool)>, phone_control: Option<bool>) -> Vec<FieldRow> {
     let mut rows = vec![
         FieldRow::action("Buffer").with_value(cushion.label(), Tone::Primary).with_key(ROW_CUSHION_KEY),
         FieldRow::action("LDAC min").with_value(abr_floor.label(), Tone::Primary).with_key(ROW_ABR_FLOOR_KEY),
@@ -93,8 +98,18 @@ fn settings_rows(current: DisplaySettings, brightness: ScreenBrightness, cushion
         rows.push(FieldRow::action("USB audio").with_value(value, tone).with_key(ROW_USB_AUDIO_KEY));
         rows.push(FieldRow::action(usb_audio::HIDE_TITLE).with_value(on_off(hide), Tone::Primary).with_verb(Verb::Select).with_key(ROW_USB_HIDE_KEY));
     }
+    if let Some(on) = phone_control {
+        rows.push(FieldRow::action(phone_ask::PHONE_CONTROL_TITLE).with_value(on_off(on), Tone::Primary).with_verb(Verb::Select).with_key(ROW_PHONE_CONTROL_KEY));
+    }
     rows.push(FieldRow::action("Debug").with_key(ROW_DEBUG_KEY));
     rows
+}
+
+/// The "Phone control" row's value: `None` (no row) until C has reported the phones
+/// snapshot, which a build without BLE control never does.
+fn phone_control_row(model: &ModelHandle) -> Option<bool> {
+    let m = model.borrow();
+    m.phones.as_ref().map(|_| m.phone_control)
 }
 
 /// The info page for each Settings row (design `2026-12-15-info-button.md`).
@@ -107,6 +122,7 @@ fn settings_help(key: ListItemKey) -> Option<HelpRef> {
         ROW_AUDIO_WARNINGS_KEY => &help::SHOW_ALERTS,
         ROW_USB_AUDIO_KEY => &help::USB_AUDIO,
         ROW_USB_HIDE_KEY => &help::USB_HIDE,
+        ROW_PHONE_CONTROL_KEY => &help::PHONE_CONTROL,
         _ => return None,
     };
     Some(HelpRef::page(text))
@@ -138,7 +154,7 @@ fn np_summary(model: &ModelHandle, np: NowPlayingSettings, now: Instant) -> Stri
     }
 }
 
-fn settings_projection_key(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str, audio_warnings: bool, usb_audio: Option<(&str, bool)>) -> PaintKey {
+fn settings_projection_key(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str, audio_warnings: bool, usb_audio: Option<(&str, bool)>, phone_control: Option<bool>) -> PaintKey {
     PaintKey::of(SETTINGS_PROJECTION_SEED)
         .fold_str(np_summary)
         .fold(u64::from(brightness.to_wire()))
@@ -149,6 +165,7 @@ fn settings_projection_key(current: DisplaySettings, brightness: ScreenBrightnes
         .fold(u64::from(audio_warnings))
         .fold_opt_str(usb_audio.map(|(value, _)| value))
         .fold(u64::from(usb_audio.is_some_and(|(_, hide)| hide)))
+        .fold(phone_control.map_or(2, u64::from))
 }
 
 /// The Settings screen's two rows -- `IDLE SCREEN` (mode) and `IDLE AFTER`
@@ -173,7 +190,8 @@ pub(crate) fn build_settings_screen(
         let brightness = state.borrow().brightness;
         let warnings = model.borrow().audio_warnings;
         let usb = usb_audio::row_value(model.borrow().usb_class).map(|value| (value, model.borrow().usb_hide));
-        (settings_rows(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_ref().map(|(value, hide)| (value.as_str(), *hide))), settings_projection_key(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_ref().map(|(value, hide)| (value.as_str(), *hide))))
+        let phone = phone_control_row(model);
+        (settings_rows(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_ref().map(|(value, hide)| (value.as_str(), *hide)), phone), settings_projection_key(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_ref().map(|(value, hide)| (value.as_str(), *hide)), phone))
     };
     let model_for_activate = Rc::clone(model);
     let state_for_activate = Rc::clone(state);
@@ -212,6 +230,11 @@ pub(crate) fn build_settings_screen(
                 return Action::PushView(Box::new(move || usb_audio::build_hide_confirm_screen(&model)));
             }
             usb_audio::set_hide(&model, false);
+            return Action::None;
+        }
+        if key == ROW_PHONE_CONTROL_KEY {
+            // In place, no confirm either way: it is reversible on the spot, and bonds are kept.
+            crate::app::App::toggle_phone_control_row(&model_for_activate, &commands_for_activate);
             return Action::None;
         }
         if key == ROW_DEBUG_KEY {
@@ -280,9 +303,10 @@ impl Widget for SettingsView {
         let brightness = self.state.borrow().brightness;
         let warnings = self.model.borrow().audio_warnings;
         let usb = usb_audio::row_value(self.model.borrow().usb_class).map(|value| (value, self.model.borrow().usb_hide));
-        let key = settings_projection_key(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_ref().map(|(value, hide)| (value.as_str(), *hide)));
+        let phone = phone_control_row(&self.model);
+        let key = settings_projection_key(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_ref().map(|(value, hide)| (value.as_str(), *hide)), phone);
         if key != self.projection_key {
-            self.list.set_rows(settings_rows(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_ref().map(|(value, hide)| (value.as_str(), *hide))));
+            self.list.set_rows(settings_rows(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_ref().map(|(value, hide)| (value.as_str(), *hide)), phone));
             self.projection_key = key;
         }
     }
@@ -652,7 +676,7 @@ mod tests {
     /// position and default.
     #[test]
     fn settings_rows_default_shows_buffer_first_with_ldac_min_underneath() {
-        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Low, AbrFloor::Kbps330, "No helper", false, None);
+        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Low, AbrFloor::Kbps330, "No helper", false, None, None);
         assert_eq!(rows[0].label, "Buffer");
         assert_eq!(rows[0].value(), Some("Low latency"));
         assert_eq!(rows[1].label, "LDAC min");
@@ -749,7 +773,7 @@ mod tests {
     /// live pick (or a `CushionPolicyLoaded` boot seed) with no rebuild.
     #[test]
     fn settings_rows_reflects_a_stable_cushion_policy() {
-        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Stable, AbrFloor::Kbps330, "No helper", false, None);
+        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Stable, AbrFloor::Kbps330, "No helper", false, None, None);
         assert_eq!(rows[0].value(), Some("Stable"));
     }
 
@@ -758,7 +782,7 @@ mod tests {
     /// as the BUFFER row above, bead `pico-link-d42g.4` (F4).
     #[test]
     fn settings_rows_reflects_a_198_abr_floor() {
-        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Low, AbrFloor::Kbps198, "No helper", false, None);
+        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Low, AbrFloor::Kbps198, "No helper", false, None, None);
         assert_eq!(rows[1].label, "LDAC min");
         assert_eq!(rows[1].value(), Some("198 kbps"));
     }

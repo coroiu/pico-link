@@ -201,6 +201,11 @@ pub struct App {
     /// The reverted-USB-class notice is up (or was dismissed) for the current
     /// one-shot result; reset when C reports the result cleared.
     usb_notice_shown: Rc<core::cell::Cell<bool>>,
+    /// The phone-pairing modal's answer (bead `pico-link-l838.22.5`): its widget sets it,
+    /// `handle_input` turns it into [`App::answer_phone_request`].
+    phone_ask_answer: Rc<core::cell::Cell<Option<bool>>>,
+    /// When the "Phone allowed" flash is due to go, in `now_us`.
+    phone_allowed_until_us: Option<u64>,
     /// Class to request once the running restore has fully landed.
     usb_class_after_restore: Option<u8>,
     /// Auto-reconnect retry policy (bead `pico-link-sqht`), see `reconnect.rs`.
@@ -525,6 +530,8 @@ impl App {
             now_us: 0,
             usb_class_committed: 0,
             usb_notice_shown: Rc::new(core::cell::Cell::new(false)),
+            phone_ask_answer: Rc::new(core::cell::Cell::new(None)),
+            phone_allowed_until_us: None,
             usb_class_after_restore: None,
             saver: saver_state::SaverState::new(),
             auto_reconnect: reconnect::AutoReconnect::default(),
@@ -1404,6 +1411,7 @@ impl App {
         self.repeat_held_volume();
         self.poll_auto_reconnect();
         self.restore_tick(now_us);
+        self.expire_phone_allowed();
         if let Some(due) = self.next_redraw_at {
             if Instant::from_micros(now_us) >= due {
                 self.dirty = true;
@@ -1448,6 +1456,7 @@ impl App {
         // forcing a `refresh_stack` call here; it's gone, because nothing
         // needs to force a rebuild any more.
         self.stamp_pending_wizard_timestamp();
+        self.drain_phone_answer();
         self.dirty = true;
     }
 
