@@ -17,14 +17,15 @@ embeds this file in the release manifest.
 - The web Dongle page has a Phones card that lists paired phones. Forget and Forget all phones remove them.
 - A phone pairs over Bluetooth first. Android shows its own Pair prompt, with no code to compare.
 - The dongle gives the phone access only after you press the dongle's button (Pico 2 W) or choose Allow on its screen (Pimoroni Pico Plus 2 W).
-- The dongle waits 30 seconds for that. The phone can ask again from the web page.
-- A paired phone that hasn't been given access can only ask. It's disconnected after a minute without asking.
+- The dongle waits 30 seconds for you to answer. The phone can ask again from the web page.
+- A paired phone without access can only ask. The dongle disconnects it after a minute without an ask.
 - The Pico 2 W light blinks very fast while a phone is asking.
 - The web page shows a dialog that says what is happening at each step.
-- The dongle keeps up to 4 phones. A fifth is refused until one is forgotten.
+- The dongle keeps up to 4 phones.
+- Allowing a fifth phone removes the phone used longest ago.
 - Phones paired on 0.19.0 keep their access.
 - The Phones card has an Allow the next phone button. For 60 seconds, the next phone that pairs gets access without a button press.
-- After three missed asks, the dongle stops taking asks for 60 seconds. The wait doubles with each further miss, up to 10 minutes.
+- After three asks that weren't allowed, the dongle stops taking asks for 60 seconds. The wait doubles with each further one, up to 10 minutes.
 - Phone control doesn't work on the custom board yet.
 - A new 96 kHz audio setting works with Standard and Compatible. It is off by default.
 - With 96 kHz audio on, the dongle offers 96 kHz as well as 48 kHz. The computer picks which one to use.

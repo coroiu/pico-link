@@ -86,7 +86,7 @@ see and manage these things in the web companion instead.
   and control the dongle without a cable. Pair the phone in Android's Pair
   prompt. The dongle gives it access after you press the dongle's button
   (Pico 2 W) or choose Allow on the screen (Pimoroni board), within 30 seconds.
-  The dongle keeps up to 4 phones. To stop Bluetooth to phones, turn **Phone control** off in
+  The dongle keeps up to 4 phones. Allowing a fifth removes the phone used longest ago. To stop Bluetooth to phones, turn **Phone control** off in
   Settings, or on the web Dongle page over USB. It doesn't work on the custom
   board yet. Over Bluetooth the page updates about every 1-2 seconds and has no
   level meter.
