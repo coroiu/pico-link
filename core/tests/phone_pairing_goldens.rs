@@ -86,7 +86,7 @@ fn scenes(w: u32) -> Vec<(&'static str, image::RgbImage)> {
     app.handle_input(vec![NavIntent::ShortcutY]);
     out.push(("info_page", shot(&mut app, w)));
     let mut app = App::new(w, 240);
-    app.handle_event(Event::UsbClassStatus { active: 2, committed: 2, trial: 0, last_result: 0, modes_supported: 6, last_trial: 0 });
+    app.handle_event(Event::UsbClassStatus { active: 2, committed: 2, trial: 0, last_result: 0, modes_supported: 6, last_trial: 0, hires: 0 });
     phones(&mut app, 0);
     open_settings(&mut app);
     app.handle_input(vec![NavIntent::Down; 8]);

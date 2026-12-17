@@ -338,7 +338,7 @@ impl HomeView {
                 )
                 .with_out_level(out_level)
                 // The rate is news only in Hi-res (bead pico-link-f1rf.6): 48 kHz is the unmarked default elsewhere.
-                .with_rate((model.usb_class.active == 3 && codec.sample_rate_hz != 0).then(|| crate::render::hero::format_khz(codec.sample_rate_hz)))
+                .with_rate((model.usb_class.hires.offered && codec.sample_rate_hz != 0).then(|| crate::render::hero::format_khz(codec.sample_rate_hz)))
             }
             None => HeroStatusView::new("", CodecStatus::NoLink),
         };

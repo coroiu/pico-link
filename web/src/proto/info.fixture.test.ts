@@ -255,3 +255,35 @@ describe("decodeDeviceInfo vs fixtures/telemetry/info-v11.bin", () => {
     expect(decodeDeviceInfo(fixtureBytes("info-v11.bin").slice(0, 101))!.phoneControl).toBeUndefined();
   });
 });
+
+describe("decodeDeviceInfo vs fixtures/telemetry/info-v12.bin", () => {
+  it("decodes the usb_hires byte and keeps every v11 field", () => {
+    const bytes = fixtureBytes("info-v12.bin");
+    const fixture = fixtureJson<{ wire_len: number; usb_hires: number; backup_max_len: number }>("info-v12.json");
+    expect(bytes.byteLength).toBe(fixture.wire_len);
+    expect(bytes.byteLength).toBe(103);
+    expect(fixture.backup_max_len).toBe(1119);
+    const d = decodeDeviceInfo(bytes)!;
+    expect(d.infoVer).toBe(12);
+    expect(bytes[102]).toBe(fixture.usb_hires);
+    expect(d.usbHires).toEqual({ supported: true, on: true, offered: false, pending: false, lastRevert: true });
+    expect(d.phoneControl).toEqual({ enabled: true, confirmPending: true });
+    expect(d.usbClass!.lastTrial).toBe(2);
+    expect(d.usbHide).toEqual({ enabled: true, hidden: true });
+    expect(d.usbModesSupported).toBe(6);
+  });
+
+  it("each bit reads on its own; a v11 reply, or a v12 reply cut one byte short, has no usb_hires", () => {
+    const b = fixtureBytes("info-v12.bin").slice();
+    const bits = ["supported", "on", "offered", "pending", "lastRevert"] as const;
+    bits.forEach((name, i) => {
+      b[102] = 1 << i;
+      const h = decodeDeviceInfo(b)!.usbHires!;
+      for (const other of bits) expect(h[other]).toBe(other === name);
+    });
+    b[102] = 0;
+    expect(decodeDeviceInfo(b)!.usbHires).toEqual({ supported: false, on: false, offered: false, pending: false, lastRevert: false });
+    expect(decodeDeviceInfo(fixtureBytes("info-v11.bin"))!.usbHires).toBeUndefined();
+    expect(decodeDeviceInfo(fixtureBytes("info-v12.bin").slice(0, 102))!.usbHires).toBeUndefined();
+  });
+});

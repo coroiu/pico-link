@@ -163,6 +163,10 @@ pub enum Command {
     /// Off declines a pending request, closes the window, stops advertising and
     /// drops the phone link; bonds are kept.
     SetPhoneControl { on: bool },
+    /// Bead `pico-link-f1rf.16.8`: start a trial of the 96 kHz USB toggle (HOST_OP 32
+    /// or a restored backup's key 12). C composes it with any pending class trial
+    /// into ONE (class, 96 kHz) trial (`pl_usb_class_request_hires`) and reboots.
+    SetUsbHires { on: bool },
 }
 
 /// Why a connect attempt failed, as reported by C over
@@ -608,7 +612,7 @@ pub enum Event {
     /// else reads as none (`0`); an unknown non-zero `active` is shown as
     /// `Mode N`. `modes_supported` is a bitmask (bit N = class N accepted); the
     /// row is hidden unless two or more are set.
-    UsbClassStatus { active: u8, committed: u8, trial: u8, last_result: u8, modes_supported: u8, last_trial: u8 },
+    UsbClassStatus { active: u8, committed: u8, trial: u8, last_result: u8, modes_supported: u8, last_trial: u8, hires: u8 },
     /// Bead `pico-link-l838.4`: the allow window and the bonded phones, pushed by
     /// C at boot and on any change. Only a BLE-control build sends it.
     PhonesChanged { window_open: bool, confirm_gen: u8, phones: alloc::vec::Vec<super::PhoneEntry> },

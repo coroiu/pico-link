@@ -65,7 +65,7 @@ const MAX_RATE_ROW_KEY: ListItemKey = ListItemKey::from_u64(9);
 /// capabilities then; before that there is nothing true to say, so no row, not a
 /// dash). 96 kHz in the primary tone, 48 kHz as a plain secondary fact.
 fn max_rate_row(model: &BtModel, addr: DeviceAddr) -> Option<FieldRow> {
-    if !model.usb_class.supports(3) || !model.ldac_seen.contains(&addr) {
+    if !model.usb_class.hires.supported || !model.ldac_seen.contains(&addr) {
         return None;
     }
     let (value, tone) = if model.ldac_96k_seen.contains(&addr) { ("96 kHz", Tone::Primary) } else { ("48 kHz", Tone::Secondary) };
@@ -457,7 +457,7 @@ impl DevicePageView {
             key = key.fold_str(&device.name);
             key = key.fold(u64::from(device.ldac_quality));
             key = key.fold(u64::from(model.ldac_seen.contains(&addr)));
-            key = key.fold(u64::from(model.ldac_96k_seen.contains(&addr)) | u64::from(model.usb_class.supports(3)) << 1);
+            key = key.fold(u64::from(model.ldac_96k_seen.contains(&addr)) | u64::from(model.usb_class.hires.supported) << 1);
             device.preset_id
         });
         key = key.fold(u64::from(model.ldac_live_kbps.unwrap_or(0)));

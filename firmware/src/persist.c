@@ -230,6 +230,7 @@ typedef struct __attribute__((packed)) {
 #define PL_PERSIST_PHONE_CONTROL_VERSION 1u
 #define PL_PERSIST_BUTTON_MAP_VERSION 1u
 #define PL_PERSIST_USB_CLASS_VERSION 1u
+#define PL_PERSIST_USB_HIRES_VERSION 1u
 
 // Bead pico-link-ryw.15: PL:S:3, the durable preset-id high-water mark.
 // Own version byte, SEPARATE from every other PL:S:<i> version above, same
@@ -711,6 +712,18 @@ typedef struct __attribute__((packed)) {
 static pl_uc_state_t s_uc_state = {.committed = PL_UC_CLASS_UAC2};
 static volatile bool s_uc_dirty;
 static volatile bool s_uc_write_enqueued;
+// Bead pico-link-f1rf.16.8: PL:S:15, the 96 kHz toggle [version, on, pending] (+CRC).
+// Same RAM-authoritative scheme as PL:S:12. ALWAYS stored before PL:S:12
+// (usb_class_logic.h, WRITE ORDER).
+typedef struct __attribute__((packed)) {
+    uint8_t version;
+    uint8_t on;
+    uint8_t pending;
+    uint16_t crc16;
+} pl_persist_usb_hires_record_t;
+static pl_uh_state_t s_uh_state;
+static volatile bool s_uh_dirty;
+static bool s_uh_boot_offered; // this boot's enumeration offered 96 kHz (toggle on and this image has it)
 
 // Unconditional (NOT #ifndef NDEBUG-gated) firmware/storage-region collision
 // check -- replaces btstack_flash_bank.c:53-58's assert, which pico-sdk's
@@ -1293,7 +1306,23 @@ static bool pl_persist_usb_class_store(const pl_uc_state_t *st) {
     return rc == 0;
 }
 
-uint8_t pl_persist_usb_class_boot(bool *trial_boot, bool crash_revert) {
+static bool pl_persist_usb_hires_store(const pl_uh_state_t *st) {
+    pl_persist_usb_hires_record_t rec = {
+        .version = PL_PERSIST_USB_HIRES_VERSION,
+        .on = st->on,
+        .pending = st->pending,
+    };
+    rec.crc16 = pl_persist_crc16((const uint8_t *)&rec, offsetof(pl_persist_usb_hires_record_t, crc16));
+    int rc = s_tlv_impl->store_tag(
+        &s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_USB_HIRES), (const uint8_t *)&rec, sizeof(rec)
+    );
+    if (rc != 0) {
+        pl_log("persist: USB hires record write FAILED rc=%d\r\n", rc);
+    }
+    return rc == 0;
+}
+
+uint8_t pl_persist_usb_class_boot(bool *trial_boot, bool crash_revert, bool *hires) {
     pl_uc_state_t stored = {0};
     pl_uc_rec_kind_t kind;
     // Larger than the record so a longer (newer) record shows as len > sizeof.
@@ -1309,28 +1338,60 @@ uint8_t pl_persist_usb_class_boot(bool *trial_boot, bool crash_revert) {
                   pl_persist_crc16((const uint8_t *)&u.rec, offsetof(pl_persist_usb_class_record_t, crc16)) == u.rec.crc16;
     kind = pl_uc_classify(len, u.raw[0], crc_ok, (int)sizeof(u.rec), PL_PERSIST_USB_CLASS_VERSION);
     if (kind == PL_UC_REC_VALID) {
-        stored = (pl_uc_state_t){u.rec.committed, u.rec.trial, u.rec.trial_attempts, u.rec.last_result};
+        stored = (pl_uc_state_t){.committed = u.rec.committed, .trial = u.rec.trial, .trial_attempts = u.rec.trial_attempts, .last_result = u.rec.last_result};
     }
+    // PL:S:15, same discipline. Not even read in an image without the toggle.
+    pl_uh_state_t stored15 = {0};
+    pl_uc_rec_kind_t kind15 = PL_UC_REC_ABSENT;
+#if PL_HIRES_USB
+    {
+        union {
+            pl_persist_usb_hires_record_t rec;
+            uint8_t raw[16];
+        } h;
+        memset(&h, 0, sizeof(h));
+        int hlen = s_tlv_impl->get_tag(
+            &s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_USB_HIRES), h.raw, sizeof(h.raw)
+        );
+        bool hcrc_ok = hlen >= (int)sizeof(h.rec) &&
+                       pl_persist_crc16((const uint8_t *)&h.rec, offsetof(pl_persist_usb_hires_record_t, crc16)) == h.rec.crc16;
+        kind15 = pl_uc_classify(hlen, h.raw[0], hcrc_ok, (int)sizeof(h.rec), PL_PERSIST_USB_HIRES_VERSION);
+        if (kind15 == PL_UC_REC_VALID) {
+            stored15 = (pl_uh_state_t){.on = h.rec.on, .pending = h.rec.pending};
+        }
+    }
+#endif
     // The existing-install probe only matters when there is no usable record.
     // A corrupt or foreign record means a record was there: never move a working install.
     bool existing = kind == PL_UC_REC_INVALID || kind == PL_UC_REC_FOREIGN ||
                     (kind == PL_UC_REC_ABSENT && pl_persist_store_is_existing());
-    pl_uc_boot_t b = pl_uc_boot_decide_crash(kind, &stored, existing, PL_USB_UAC_DEFAULT, crash_revert);
+    pl_uc_boot_t b = pl_uc_boot_decide(kind, &stored, kind15, &stored15, existing, PL_USB_UAC_DEFAULT, crash_revert);
     bool write_failed = false;
-    if (b.write && !pl_persist_usb_class_store(&b.next)) {
+    // PL:S:15 BEFORE PL:S:12; a failed PL:S:15 write skips PL:S:12 (a migration or a
+    // revert must not land half-way: the next boot decides again from the old records).
+    if (b.write15 && !pl_persist_usb_hires_store(&b.next15)) {
         write_failed = true;
-        // A stored record that is valid by CRC but holds nonsense fields has no
-        // trial worth keeping; pl_uc_boot_decide already took the pin path for it.
-        pl_uc_boot_write_failed(&b, &stored, kind == PL_UC_REC_VALID && pl_uc_state_valid(&stored));
+    } else if (b.write12 && !pl_persist_usb_class_store(&b.next)) {
+        write_failed = true;
+    }
+    if (write_failed) {
+        pl_uc_boot_write_failed(&b);
     }
     s_uc_state = b.next;
+    s_uh_state = b.next15;
+    s_uh_boot_offered = b.use_hi;
     pl_log(
-        "persist: USB class record=%s existing=%u -> use UAC%u committed=%u trial=%u attempts=%u result=%u%s%s\r\n",
+        "persist: USB class record=%s existing=%u -> use UAC%u hires=%u committed=%u trial=%u attempts=%u result=%u hires_on=%u pending=%u%s%s%s\r\n",
         kind == PL_UC_REC_VALID ? "valid" : (kind == PL_UC_REC_INVALID ? "invalid" : (kind == PL_UC_REC_FOREIGN ? "foreign" : "absent")),
-        (unsigned)existing, (unsigned)b.use_class, (unsigned)b.next.committed, (unsigned)b.next.trial, (unsigned)b.next.trial_attempts,
-        (unsigned)b.next.last_result, b.trial_boot ? " TRIAL" : "", b.write ? (write_failed ? " (write FAILED)" : " (wrote)") : ""
+        (unsigned)existing, (unsigned)b.use_class, (unsigned)b.use_hi, (unsigned)b.next.committed, (unsigned)b.next.trial,
+        (unsigned)b.next.trial_attempts, (unsigned)b.next.last_result, (unsigned)b.next15.on, (unsigned)b.next15.pending,
+        b.trial_boot ? " TRIAL" : "", (b.write12 || b.write15) ? (write_failed ? " (write FAILED)" : " (wrote)") : "",
+        b.next.last_hi ? " (96 kHz reverted)" : ""
     );
     *trial_boot = b.trial_boot;
+    if (hires != NULL) {
+        *hires = b.use_hi;
+    }
     return b.use_class;
 }
 
@@ -1340,24 +1401,55 @@ void pl_persist_usb_class_state(pl_uc_state_t *out) {
     restore_interrupts(irq_state);
 }
 
+void pl_persist_usb_hires_state(pl_uh_state_t *out) {
+    uint32_t irq_state = save_and_disable_interrupts();
+    *out = s_uh_state;
+    restore_interrupts(irq_state);
+}
+
 bool pl_persist_usb_class_commit(void) {
     uint32_t irq_state = save_and_disable_interrupts();
-    bool changed = pl_uc_commit(&s_uc_state);
+    pl_uh_state_t before = s_uh_state;
+    bool changed = pl_uc_commit(&s_uc_state, &s_uh_state);
     if (changed) {
         s_uc_dirty = true;
+        if (before.on != s_uh_state.on || before.pending != s_uh_state.pending) {
+            s_uh_dirty = true;
+        }
     }
     restore_interrupts(irq_state);
     return changed;
 }
 
-bool pl_persist_usb_class_switch(uint8_t cls) {
+// A request stages BOTH records when the rider changed.
+static bool pl_persist_usb_class_request_locked(bool (*apply)(pl_uc_state_t *, pl_uh_state_t *, uint32_t), uint32_t arg) {
     uint32_t irq_state = save_and_disable_interrupts();
-    bool changed = pl_uc_request_switch(&s_uc_state, cls);
+    pl_uh_state_t before = s_uh_state;
+    bool changed = apply(&s_uc_state, &s_uh_state, arg);
     if (changed) {
         s_uc_dirty = true;
+        if (before.on != s_uh_state.on || before.pending != s_uh_state.pending) {
+            s_uh_dirty = true;
+        }
     }
     restore_interrupts(irq_state);
     return changed;
+}
+
+static bool pl_persist_apply_class(pl_uc_state_t *s, pl_uh_state_t *h, uint32_t cls) {
+    return pl_uc_request_switch(s, h, (uint8_t)cls);
+}
+
+static bool pl_persist_apply_hires(pl_uc_state_t *s, pl_uh_state_t *h, uint32_t on) {
+    return pl_uc_request_hires(s, h, on != 0u);
+}
+
+bool pl_persist_usb_class_switch(uint8_t cls) {
+    return pl_persist_usb_class_request_locked(pl_persist_apply_class, cls);
+}
+
+bool pl_persist_usb_hires_switch(bool on) {
+    return pl_persist_usb_class_request_locked(pl_persist_apply_hires, on ? 1u : 0u);
 }
 
 bool pl_persist_usb_class_ack_result(void) {
@@ -1371,24 +1463,41 @@ bool pl_persist_usb_class_ack_result(void) {
 }
 
 bool pl_persist_usb_class_flushed(void) {
-    return !s_uc_dirty && !s_uc_write_enqueued;
+    return !s_uc_dirty && !s_uh_dirty && !s_uc_write_enqueued;
 }
 
 void pl_persist_execute_pending_usb_class_write(void) {
     pl_uc_state_t snap;
+    pl_uh_state_t snap15;
     uint32_t irq_state = save_and_disable_interrupts();
     snap = s_uc_state;
+    snap15 = s_uh_state;
     bool dirty = s_uc_dirty;
+    bool dirty15 = s_uh_dirty;
     s_uc_dirty = false;
+    s_uh_dirty = false;
     restore_interrupts(irq_state);
-    if (dirty) {
+    // PL:S:15 BEFORE PL:S:12: a power cut between leaves PL:S:12 still showing the
+    // trial, so the next boot repeats an already-applied step (usb_class_logic.h).
+    // A failed PL:S:15 write skips PL:S:12 and leaves both dirty for the next flush.
+    bool ok15 = true;
+    if (dirty15) {
+        ok15 = pl_persist_usb_hires_store(&snap15);
+    }
+    // A failed PL:S:15 write also skips PL:S:12 (logged by the store): flash keeps
+    // showing the old state, so the next boot decides again from it.
+    if (dirty && ok15) {
         pl_persist_usb_class_store(&snap);
         pl_log(
-            "persist: wrote USB class committed=%u trial=%u attempts=%u result=%u\r\n", (unsigned)snap.committed, (unsigned)snap.trial,
-            (unsigned)snap.trial_attempts, (unsigned)snap.last_result
+            "persist: wrote USB class committed=%u trial=%u attempts=%u result=%u hires_on=%u pending=%u\r\n", (unsigned)snap.committed,
+            (unsigned)snap.trial, (unsigned)snap.trial_attempts, (unsigned)snap.last_result, (unsigned)snap15.on, (unsigned)snap15.pending
         );
     }
     s_uc_write_enqueued = false;
+}
+
+bool pl_persist_usb_hires_boot_offered(void) {
+    return s_uh_boot_offered;
 }
 
 pl_persist_status_t pl_persist_boot_status(void) {

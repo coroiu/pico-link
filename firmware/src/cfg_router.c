@@ -34,6 +34,9 @@
 #include "a2dp.h"
 #if PL_BOARD_HAS_ESP32
 #include "bt_transport_esp32.h"
+_Static_assert(PL_UC_HIRES_SUPPORTED == PL_CFG_USB_HIRES_SUPPORTED && PL_UC_HIRES_ON == PL_CFG_USB_HIRES_ON && PL_UC_HIRES_OFFERED == PL_CFG_USB_HIRES_OFFERED &&
+                   PL_UC_HIRES_PENDING == PL_CFG_USB_HIRES_PENDING && PL_UC_HIRES_LAST_REVERT == PL_CFG_USB_HIRES_LAST_REVERT,
+               "usb_hires bits drifted between usb_class_logic.h and usb_config_itf.h");
 _Static_assert(PL_ESP_VER_UNKNOWN == PL_CFG_ESP_VER_UNKNOWN && PL_ESP_VER_OK == PL_CFG_ESP_VER_OK && PL_ESP_VER_NO_BANNER == PL_CFG_ESP_VER_NO_BANNER, "pl_esp_ver_state_t drifted from the cfg_router_logic mapping");
 #endif
 #if PL_BLE_CONTROL
@@ -593,13 +596,13 @@ pl_cfg_status_t pl_cfg_out_complete(pl_cfg_transport_t transport, uint8_t reques
         return PL_CFG_ST_REFUSED;
     }
 #if PL_BLE_CONTROL
-    // Bead pico-link-l838.11: op 27 is allowed over BLE but rate-limited by
+    // Bead pico-link-l838.11 (and f1rf.16.8 for op 32): op 27 is allowed over BLE but rate-limited by
     // uptime (usb_class_logic.h) so a phone cannot reboot-loop the dongle.
     if (transport == PL_CFG_XPORT_BLE && request == PL_CFG_REQ_HOST_OP && len >= 2 &&
-        s_mailbox_buf[1] == PL_CFG_HOST_OP_SET_USB_CLASS) {
+        (s_mailbox_buf[1] == PL_CFG_HOST_OP_SET_USB_CLASS || s_mailbox_buf[1] == PL_CFG_HOST_OP_SET_USB_HIRES)) {
         pl_uc_ble_refusal_t why = pl_uc_ble_switch_refusal((uint32_t)(time_us_64() / 1000u));
         if (why != PL_UC_BLE_OK) {
-            pl_log("usb-class: BLE op 27 refused (%d)\r\n", (int)why);
+            pl_log("usb-class: BLE op %u refused (%d)\r\n", (unsigned)s_mailbox_buf[1], (int)why);
             (void)pl_mbx_abort_owner(&s_mbx, transport);
             return PL_CFG_ST_REFUSED;
         }
@@ -737,6 +740,8 @@ pl_cfg_result_t pl_cfg_route(
             info.usb_modes_supported = (uint8_t)PL_UC_MODES_SUPPORTED;
             // info_ver 10 append (bead pico-link-f1rf.6).
             info.usb_class_last_trial = uc.last_result == PL_UC_RESULT_REVERTED ? uc.last_trial : 0u;
+            // info_ver 12 append (bead pico-link-f1rf.16.8).
+            info.usb_hires = uc.hires;
         }
         // info_ver 7 fields (bead pico-link-l838.3), unconditional from v8: the
         // BLE values stay 0 (from the memset) when BLE is not built.

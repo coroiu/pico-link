@@ -105,6 +105,12 @@ pub(crate) const KEY_USB_HIDE: u8 = 10;
 /// "Phone control" (bead `pico-link-l838.22.4`): one byte `0` or `1`, ALWAYS
 /// written (default On). Absent (every older image) leaves the setting unchanged.
 pub(crate) const KEY_PHONE_CONTROL: u8 = 11;
+/// The 96 kHz USB toggle (bead `pico-link-f1rf.16.8`): one byte `0` or `1`, ALWAYS
+/// written (default Off, so an image from an image without the toggle reads `0`).
+/// Absent (every older image) leaves the setting unchanged, except that an old
+/// image's key 9 = 3 (v0.19/v0.20 Hi-res) means class 2 + toggle On (see
+/// [`decode_backup`]). A restore combines keys 9 and 12 into ONE trial.
+pub(crate) const KEY_USB_HIRES: u8 = 12;
 /// The longest timeout, in seconds, a pre-aurora reader accepts in key 1.
 const LEGACY_MAX_TIMEOUT_S: u16 = 300;
 
@@ -117,10 +123,10 @@ pub(crate) const DEVICE_FLAG_BONDED: u8 = 1 << 0;
 const DEVICE_FLAG_CODEC_SHIFT: u8 = 1;
 const DEVICE_FLAG_CODEC_MASK: u8 = 0b111;
 
-/// Largest image: header + settings (4 + entries sized 2+3, 2+1, 2+1, 2+2, 2+1, 2+1, 2+7, 2+1, 2+3, 2+1, 2+1)
-/// + effects + devices. 1116 B with keys 6 to 11 (design sec 4.1 said 1080 from a 46-byte device record; the listed fields sum to 47).
+/// Largest image: header + settings (4 + entries sized 2+3, 2+1, 2+1, 2+2, 2+1, 2+1, 2+7, 2+1, 2+3, 2+1, 2+1, 2+1)
+/// + effects + devices. 1119 B with keys 6 to 12 (design sec 4.1 said 1080 from a 46-byte device record; the listed fields sum to 47).
 pub(crate) const BACKUP_MAX_LEN: usize =
-    HEADER_LEN + (4 + 5 + 3 + 3 + 4 + 3 + 9 + 3 + 5 + 3 + 3 + 3) + (4 + 2 + MAX_PRESETS * EFFECT_REC_LEN) + (4 + 2 + MAX_PAIRED_DEVICES * DEVICE_REC_LEN);
+    HEADER_LEN + (4 + 5 + 3 + 3 + 4 + 3 + 9 + 3 + 5 + 3 + 3 + 3 + 3) + (4 + 2 + MAX_PRESETS * EFFECT_REC_LEN) + (4 + 2 + MAX_PAIRED_DEVICES * DEVICE_REC_LEN);
 
 /// IEEE 802.3 CRC-32 (reflected, poly 0xEDB88320, init/xorout 0xFFFFFFFF).
 /// Bitwise: images are about 1 KB and this runs on a user action.
@@ -150,6 +156,9 @@ pub(crate) struct BackupSource<'a> {
     pub button_map: ButtonMap,
     /// `0` = unknown: key 9 is left out.
     pub usb_class: u8,
+    /// The committed 96 kHz toggle (key 12, always written; `false` when the image
+    /// has none or C has not reported).
+    pub usb_hires: bool,
     pub presets: &'a PresetStore,
     pub paired: &'a [PairedDevice],
 }
@@ -236,9 +245,10 @@ pub(crate) fn encode_backup(src: &BackupSource<'_>) -> Vec<u8> {
     }
     push_setting(&mut settings, KEY_BUTTON_MAP, &src.button_map.to_wire());
     push_setting(&mut settings, KEY_PHONE_CONTROL, &[u8::from(src.phone_control)]);
-    if matches!(src.usb_class, 1..=3) {
+    if matches!(src.usb_class, 1..=2) {
         push_setting(&mut settings, KEY_USB_CLASS, &[src.usb_class]);
     }
+    push_setting(&mut settings, KEY_USB_HIRES, &[u8::from(src.usb_hires)]);
     push_section(&mut out, SECTION_SETTINGS, &settings);
 
     // EFFECTS (id-ascending, PresetStore::iter's order)
@@ -344,7 +354,11 @@ pub(crate) struct BackupImage {
     /// `Some` only when the image carried key 8; absent means "no change".
     pub button_map: Option<ButtonMap>,
     /// `Some(1 | 2)` only when the image carried key 9; absent means "no change".
+    /// An old image's key 9 = 3 (Hi-res) decodes as `Some(2)` plus `usb_hires = Some(true)`.
     pub usb_class: Option<u8>,
+    /// `Some` only when the image carried key 12 (or an old key 9 = 3); absent means
+    /// "no change". Key 12 wins over the old key 9 = 3.
+    pub usb_hires: Option<bool>,
     pub effects: Vec<BackupEffect>,
     pub devices: Vec<BackupDevice>,
     /// Unknown sections + unknown settings keys + record tails skipped.
@@ -395,6 +409,7 @@ pub(crate) fn decode_backup(bytes: &[u8]) -> Result<BackupImage, BackupError> {
         phone_control: None,
         button_map: None,
         usb_class: None,
+        usb_hires: None,
         effects: Vec::new(),
         devices: Vec::new(),
         skipped_unknown: 0,
@@ -433,6 +448,9 @@ pub(crate) fn decode_backup(bytes: &[u8]) -> Result<BackupImage, BackupError> {
 fn decode_settings(mut p: &[u8], img: &mut BackupImage) -> Result<(), BackupError> {
     // Key 6 (exact) wins over key 1 (legacy projection) whatever their order.
     let mut exact: Option<DisplaySettings> = None;
+    // Key 9 = 3 (v0.19/v0.20 Hi-res) is class 2 + toggle On, unless key 12 is present.
+    let mut legacy_hires_class = false;
+    let mut hires_key: Option<bool> = None;
     while !p.is_empty() {
         if p.len() < 2 {
             return Err(BackupError::Malformed);
@@ -511,11 +529,16 @@ fn decode_settings(mut p: &[u8], img: &mut BackupImage) -> Result<(), BackupErro
                 img.button_map = Some(ButtonMap::try_from_wire([b[0], b[1], b[2]]).ok_or(BackupError::InvalidSetting(key))?);
             }
             KEY_USB_CLASS => match value.first() {
-                // 3 = Hi-res is kept here and dropped at apply when this device
-                // does not offer it (`restore_maybe_complete`).
-                Some(&v @ (1..=3)) => img.usb_class = Some(v),
+                Some(&v @ (1..=2)) => img.usb_class = Some(v),
+                // 3 = v0.19/v0.20 Hi-res: class 2 + toggle On (resolved after the loop).
+                Some(&3) => legacy_hires_class = true,
                 // A class from newer firmware: no change, counted as skipped.
                 Some(_) => img.skipped_unknown += 1,
+                None => return Err(BackupError::Malformed),
+            },
+            KEY_USB_HIRES => match value.first() {
+                Some(&v @ (0 | 1)) => hires_key = Some(v == 1),
+                Some(_) => return Err(BackupError::InvalidSetting(key)),
                 None => return Err(BackupError::Malformed),
             },
             KEY_SCREENSAVER => {
@@ -550,6 +573,13 @@ fn decode_settings(mut p: &[u8], img: &mut BackupImage) -> Result<(), BackupErro
     }
     if exact.is_some() {
         img.display = exact;
+    }
+    img.usb_hires = hires_key;
+    if legacy_hires_class {
+        img.usb_class = Some(2);
+        if img.usb_hires.is_none() {
+            img.usb_hires = Some(true);
+        }
     }
     Ok(())
 }

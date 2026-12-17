@@ -61,8 +61,8 @@ impl App {
             Event::AbrFloorLoaded { floor } => {
                 self.set_abr_floor(AbrFloor::from_wire(floor));
             }
-            Event::UsbClassStatus { active, committed, trial, last_result, modes_supported, last_trial } => {
-                self.set_usb_class_status(UsbClassStatus::from_wire(active, committed, trial, last_result, modes_supported, last_trial));
+            Event::UsbClassStatus { active, committed, trial, last_result, modes_supported, last_trial, hires } => {
+                self.set_usb_class_status(UsbClassStatus::from_wire(active, committed, trial, last_result, modes_supported, last_trial, hires));
             }
             Event::PhonesChanged { window_open, confirm_gen, phones } => {
                 self.set_phones(super::PhonesState::from_wire(window_open, &phones).with_confirm_gen(confirm_gen));

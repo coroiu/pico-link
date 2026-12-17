@@ -168,6 +168,7 @@ impl App {
             phone_control: self.model.borrow().phone_control,
             button_map: self.button_map(),
             usb_class: self.usb_class_committed,
+            usb_hires: self.model.borrow().usb_class.hires.on,
         }
     }
 
@@ -236,11 +237,19 @@ impl App {
             // (A second op 27 within ~300 ms of the first, e.g. a restore
             // finishing while the page sends its own, is the host's race: the
             // firmware takes the later request, the earlier trial is replaced.)
-            // A restored Hi-res class on a device that does not offer it is dropped,
-            // never sent: C would refuse it, and the restore must not fail on it.
-            let class = self.usb_class_after_restore.take().filter(|c| *c != 3 || self.model.borrow().usb_class.supports(3));
-            if let (Some(class), 0) = (class, self.restore.progress.failed) {
-                self.commands.borrow_mut().push_back(super::Command::SetUsbClass { class });
+            // The class and the 96 kHz toggle are sent back to back: C composes them
+            // into ONE (class, 96 kHz) trial and reboots once both records are on
+            // flash. A restored toggle on a device without it is dropped, never
+            // sent: the restore must not fail on it.
+            let class = self.usb_class_after_restore.take();
+            let hires = self.usb_hires_after_restore.take().filter(|_| self.model.borrow().usb_class.hires.supported);
+            if self.restore.progress.failed == 0 {
+                if let Some(class) = class {
+                    self.commands.borrow_mut().push_back(super::Command::SetUsbClass { class });
+                }
+                if let Some(on) = hires {
+                    self.commands.borrow_mut().push_back(super::Command::SetUsbHires { on });
+                }
             }
         }
     }
@@ -482,6 +491,10 @@ impl App {
             // A class switch reboots the device, so it waits until every other
             // write of this restore has landed (see `restore_maybe_complete`).
             self.usb_class_after_restore = Some(v);
+            settings_done += 1;
+        }
+        if let Some(v) = applied.usb_hires {
+            self.usb_hires_after_restore = Some(v);
             settings_done += 1;
         }
         {

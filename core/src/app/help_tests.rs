@@ -24,7 +24,7 @@ fn open_settings(app: &mut App) {
 }
 
 fn with_usb_row(app: &mut App) {
-    app.handle_event(Event::UsbClassStatus { active: 2, committed: 2, trial: 0, last_result: 0, modes_supported: 6, last_trial: 0 });
+    app.handle_event(Event::UsbClassStatus { active: 2, committed: 2, trial: 0, last_result: 0, modes_supported: 6, last_trial: 0, hires: 0 });
 }
 
 fn y(app: &App) -> ButtonLabel {

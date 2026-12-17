@@ -581,66 +581,182 @@ fn op_27_queues_a_class_switch_rejects_empty_and_ignores_unknown_classes() {
     }
 }
 
-// Hi-res (bead pico-link-f1rf.4): value 3 is accepted by op 27 only when the
-// firmware's usb_modes_supported byte (what C reports in UsbClassStatus) has bit 3.
-fn report_modes(app: &mut App, active: u8, committed: u8, modes_supported: u8) {
-    app.handle_event(Event::UsbClassStatus { active, committed, trial: 0, last_result: 0, modes_supported, last_trial: 0 });
+// --- The 96 kHz toggle (bead pico-link-f1rf.16.8): op 32 and backup key 12 ---
+
+/// What C reports in `UsbClassStatus.hires` for an image with the toggle:
+/// bit 0 supported, bit 1 on.
+fn report_hires(app: &mut App, supported: bool, on: bool) {
+    let hires = u8::from(supported) | (u8::from(on) << 1);
+    app.handle_event(Event::UsbClassStatus { active: 2, committed: 2, trial: 0, last_result: 0, modes_supported: 6, last_trial: 0, hires });
+}
+
+fn hires_commands(app: &mut App) -> Vec<bool> {
+    let mut out = Vec::new();
+    while let Some(c) = app.poll_command() {
+        if let Command::SetUsbHires { on } = c {
+            out.push(on);
+        }
+    }
+    out
 }
 
 #[test]
-fn op_27_accepts_hires_only_when_the_firmware_offers_it() {
+fn op_27_ignores_the_old_hires_class_whatever_the_mask_says() {
     let mut app = booted();
-    // Before C reports, and with a 0x06 mask (no Hi-res build): 3 is a no-op.
+    // 3 is no longer a class: a no-op before C reports and after it reports any mask.
     ok(&mut app, HostOpCode::SetUsbClass, &[3]);
     assert!(class_commands(&mut app).is_empty());
-    report_modes(&mut app, 2, 2, 0x06);
-    ok(&mut app, HostOpCode::SetUsbClass, &[3]);
-    assert!(class_commands(&mut app).is_empty(), "mask 0x06 has no bit 3");
-    // A Hi-res build reports 0x0e: 3 reaches C, and 1 and 2 still do.
-    report_modes(&mut app, 2, 2, 0x0e);
-    for class in [3u8, 1, 2] {
-        ok(&mut app, HostOpCode::SetUsbClass, &[class]);
-        assert_eq!(class_commands(&mut app), [class]);
-    }
-    // Other unknown values stay no-ops, and a longer body is still read by its first byte only.
-    for body in [&[0u8][..], &[4], &[255]] {
-        ok(&mut app, HostOpCode::SetUsbClass, body);
-        assert!(class_commands(&mut app).is_empty(), "{body:?}");
+    for modes in [0x06u8, 0x0e] {
+        app.handle_event(Event::UsbClassStatus { active: 2, committed: 2, trial: 0, last_result: 0, modes_supported: modes, last_trial: 0, hires: 1 });
+        ok(&mut app, HostOpCode::SetUsbClass, &[3]);
+        assert!(class_commands(&mut app).is_empty(), "mask {modes:#x}");
+        for class in [1u8, 2] {
+            ok(&mut app, HostOpCode::SetUsbClass, &[class]);
+            assert_eq!(class_commands(&mut app), [class]);
+        }
     }
 }
 
 #[test]
-fn a_hires_backup_restores_as_a_trial_only_on_a_device_that_offers_it() {
-    use super::backup::{decode_backup, KEY_USB_CLASS};
-    let mut a = source_app();
-    a.handle_event(Event::UsbClassLoaded { committed: 3 });
-    let image = download(&mut a);
-    assert_eq!(decode_backup(&image).unwrap().usb_class, Some(3));
-    assert!(image.windows(3).any(|w| w == [KEY_USB_CLASS, 1, 3]));
-    for (modes, want) in [(0x0eu8, vec![3u8]), (0x06, vec![])] {
-        let mut b = booted();
-        report_modes(&mut b, 2, 2, modes);
-        b.handle_event(Event::UsbClassLoaded { committed: 2 });
-        let mut mru = 100;
-        upload(&mut b, &image);
-        let p = plan(&mut b);
-        ok(&mut b, HostOpCode::RestoreApply, &token(&p));
-        let mut class = Vec::new();
-        while let Some(c) = b.poll_command() {
-            match c {
-                Command::SetUsbClass { class: k } => class.push(k),
-                Command::SavePreset { preset_id, blob } => b.handle_event(Event::PresetLoaded { id: preset_id, blob }),
-                Command::ImportDevice { addr, name, codec_id, ldac_quality, preset_id } => {
-                    mru += 1;
-                    b.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name, mru_seq: mru, codec_id, codecs: 0, ldac_quality, preset_id, bonded: false }));
-                }
-                _ => {}
-            }
-        }
-        assert_eq!(status(&mut b)[0], 4, "complete, modes {modes:#x}");
-        class.extend(class_commands(&mut b));
-        assert_eq!(class, want, "modes {modes:#x}");
+fn op_32_queues_a_toggle_trial_only_where_the_image_has_it() {
+    let mut app = booted();
+    // No report yet, and an image without PL_HIRES_USB: UNKNOWN_OP, nothing queued.
+    rejected(&mut app, HostOpCode::SetUsbHires, &[1], OpError::UnknownOp);
+    report_hires(&mut app, false, false);
+    rejected(&mut app, HostOpCode::SetUsbHires, &[1], OpError::UnknownOp);
+    assert!(hires_commands(&mut app).is_empty());
+    report_hires(&mut app, true, false);
+    for on in [true, false] {
+        ok(&mut app, HostOpCode::SetUsbHires, &[u8::from(on)]);
+        assert_eq!(hires_commands(&mut app), [on]);
     }
+    // Empty, out-of-range and wrong bodies are rejected, never defaulted.
+    rejected(&mut app, HostOpCode::SetUsbHires, &[], OpError::InvalidRequest);
+    rejected(&mut app, HostOpCode::SetUsbHires, &[2], OpError::InvalidRequest);
+    rejected(&mut app, HostOpCode::SetUsbHires, &[255], OpError::InvalidRequest);
+    assert!(hires_commands(&mut app).is_empty());
+    // A longer body is read by its first byte, like op 27.
+    ok(&mut app, HostOpCode::SetUsbHires, &[1, 9]);
+    assert_eq!(hires_commands(&mut app), [true]);
+    assert_eq!(HostOpCode::SetUsbHires.wire(), 32);
+}
+
+#[test]
+fn op_32_is_refused_while_a_restore_applies() {
+    let mut a = source_app();
+    let image = download(&mut a);
+    let mut b = booted();
+    report_hires(&mut b, true, false);
+    upload(&mut b, &image);
+    let p = plan(&mut b);
+    ok(&mut b, HostOpCode::RestoreApply, &token(&p));
+    assert_eq!(status(&mut b)[0], 3, "applying");
+    rejected(&mut b, HostOpCode::SetUsbHires, &[1], OpError::DeviceBusy);
+}
+
+/// Runs a restore of `image` on a device with class `committed`, the toggle `supported`
+/// and `on`; returns the (class, toggle) commands in the order they were queued,
+/// asserting they only come after the restore is complete.
+fn restore_usb(image: &[u8], committed: u8, supported: bool, on: bool) -> Vec<(&'static str, u8)> {
+    let mut b = booted();
+    b.handle_event(Event::UsbClassStatus { active: committed, committed, trial: 0, last_result: 0, modes_supported: 6, last_trial: 0, hires: u8::from(supported) | (u8::from(on) << 1) });
+    b.handle_event(Event::UsbClassLoaded { committed });
+    let mut mru = 100;
+    upload(&mut b, image);
+    let p = plan(&mut b);
+    ok(&mut b, HostOpCode::RestoreApply, &token(&p));
+    let mut seen = Vec::new();
+    while let Some(c) = b.poll_command() {
+        match c {
+            Command::SetUsbClass { class } => seen.push(("class", class)),
+            Command::SetUsbHires { on } => seen.push(("hires", u8::from(on))),
+            Command::SavePreset { preset_id, blob } => b.handle_event(Event::PresetLoaded { id: preset_id, blob }),
+            Command::ImportDevice { addr, name, codec_id, ldac_quality, preset_id } => {
+                mru += 1;
+                b.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name, mru_seq: mru, codec_id, codecs: 0, ldac_quality, preset_id, bonded: false }));
+            }
+            _ => {}
+        }
+        if status(&mut b)[0] == 4 {
+            break;
+        }
+        assert!(!seen.iter().any(|(k, _)| *k == "class" || *k == "hires"), "no USB request before the restore is complete");
+    }
+    assert_eq!(status(&mut b)[0], 4, "complete");
+    while let Some(c) = b.poll_command() {
+        match c {
+            Command::SetUsbClass { class } => seen.push(("class", class)),
+            Command::SetUsbHires { on } => seen.push(("hires", u8::from(on))),
+            _ => {}
+        }
+    }
+    seen
+}
+
+#[test]
+fn backup_key_12_carries_the_toggle_and_restores_with_the_class_as_one_trial() {
+    use super::backup::{decode_backup, KEY_USB_HIRES};
+    // Always written, 0 when Off or unreported.
+    let mut a = source_app();
+    let image = download(&mut a);
+    assert_eq!(decode_backup(&image).unwrap().usb_hires, Some(false));
+    assert!(image.windows(3).any(|w| w == [KEY_USB_HIRES, 1, 0]));
+    report_hires(&mut a, true, true);
+    a.handle_event(Event::UsbClassLoaded { committed: 1 });
+    let image = download(&mut a);
+    let d = decode_backup(&image).unwrap();
+    assert_eq!((d.usb_class, d.usb_hires), (Some(1), Some(true)));
+    assert!(image.windows(3).any(|w| w == [KEY_USB_HIRES, 1, 1]));
+    // Class and toggle both differ: class first, toggle right behind it (C composes one trial).
+    assert_eq!(restore_usb(&image, 2, true, false), [("class", 1), ("hires", 1)]);
+    // Only the toggle differs.
+    assert_eq!(restore_usb(&image, 1, true, false), [("hires", 1)]);
+    // Only the class differs.
+    assert_eq!(restore_usb(&image, 2, true, true), [("class", 1)]);
+    // Nothing differs.
+    assert!(restore_usb(&image, 1, true, true).is_empty());
+    // A device without the toggle drops key 12, keeps the class, and the restore still completes.
+    assert_eq!(restore_usb(&image, 2, false, false), [("class", 1)]);
+    // A backup of toggle Off over a device with it On turns it off.
+    let mut off = source_app();
+    report_hires(&mut off, true, false);
+    off.handle_event(Event::UsbClassLoaded { committed: 2 });
+    assert_eq!(restore_usb(&download(&mut off), 2, true, true), [("hires", 0)]);
+}
+
+#[test]
+fn an_old_backup_with_key_9_equal_3_restores_as_class_2_plus_toggle_on() {
+    use super::backup::{decode_backup, KEY_USB_CLASS, KEY_USB_HIRES};
+    let mut a = source_app();
+    report_hires(&mut a, true, false);
+    a.handle_event(Event::UsbClassLoaded { committed: 2 });
+    let mut image = download(&mut a);
+    let refresh_crc = |image: &mut Vec<u8>| {
+        image[8..12].fill(0);
+        let crc = crc32(image);
+        image[8..12].copy_from_slice(&crc.to_le_bytes());
+    };
+    let at9 = image.windows(3).position(|w| w == [KEY_USB_CLASS, 1, 2]).unwrap();
+    image[at9 + 2] = 3;
+    // Key 12 present (and Off) wins for the toggle: class 2, toggle Off.
+    refresh_crc(&mut image);
+    let d = decode_backup(&image).unwrap();
+    assert_eq!((d.usb_class, d.usb_hires), (Some(2), Some(false)));
+    // Key 12 absent (an image from v0.19/v0.20 never had it): class 2 + toggle On, nothing skipped but the renamed key.
+    let at12 = image.windows(3).position(|w| w == [KEY_USB_HIRES, 1, 0]).unwrap();
+    image[at12] = 99;
+    refresh_crc(&mut image);
+    let d = decode_backup(&image).unwrap();
+    assert_eq!((d.usb_class, d.usb_hires), (Some(2), Some(true)));
+    assert_eq!(d.skipped_unknown, 1, "only the renamed key 12");
+    // The restore queues class 2 only if it differs, and the toggle On.
+    assert_eq!(restore_usb(&image, 1, true, false), [("class", 2), ("hires", 1)]);
+    assert_eq!(restore_usb(&image, 2, true, false), [("hires", 1)]);
+    assert!(restore_usb(&image, 2, true, true).is_empty());
+    // On a device without the toggle the class still restores and the toggle is dropped.
+    assert_eq!(restore_usb(&image, 1, false, false), [("class", 2)]);
+    // Key 9 = 3 together with 1 and 2: never a class 3 command.
+    assert!(restore_usb(&image, 1, true, false).iter().all(|(k, v)| *k != "class" || *v != 3));
 }
 
 #[test]

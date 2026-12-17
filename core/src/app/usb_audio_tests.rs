@@ -14,7 +14,7 @@ fn status(active: u8, committed: u8, trial: u8, last_result: u8) -> Event {
 }
 
 fn status_modes(active: u8, committed: u8, trial: u8, last_result: u8, modes_supported: u8) -> Event {
-    Event::UsbClassStatus { active, committed, trial, last_result, modes_supported, last_trial: 0 }
+    Event::UsbClassStatus { active, committed, trial, last_result, modes_supported, last_trial: 0, hires: 0 }
 }
 
 fn open_usb_picker(app: &mut App) {
@@ -206,7 +206,7 @@ fn the_row_and_picker_honour_modes_supported() {
 #[test]
 fn an_unknown_active_class_is_named_neutrally() {
     use super::UsbClassStatus;
-    let s = UsbClassStatus::from_wire(9, 2, 0, 0, 6, 0);
+    let s = UsbClassStatus::from_wire(9, 2, 0, 0, 6, 0, 0);
     assert!(s.offered());
     assert_eq!(super::screens::usb_audio::row_value(s).as_deref(), Some("Mode 9"));
     // No notice for a class we cannot name a counterpart of.

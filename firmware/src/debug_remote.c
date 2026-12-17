@@ -473,12 +473,20 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     } else {
                         pl_log("debug-remote: UAC SET %s ignored (bad class or already there)\r\n", arg);
                     }
+                } else if (strncmp(s_line, "UAC HIRES ", 10) == 0) {
+                    // Bead pico-link-f1rf.16.8: start a trial of the 96 kHz toggle (0 or 1).
+                    const char *arg = s_line + 10;
+                    if ((arg[0] == '0' || arg[0] == '1') && arg[1] == '\0' && pl_usb_class_request_hires(arg[0] == '1')) {
+                        pl_log("debug-remote: UAC HIRES %s accepted\r\n", arg);
+                    } else {
+                        pl_log("debug-remote: UAC HIRES %s ignored (bad value, already there, or no PL_HIRES_USB)\r\n", arg);
+                    }
                 } else if (strcmp(s_line, "UAC STATUS") == 0) {
                     pl_usb_class_status_t st;
                     pl_usb_class_status(&st);
-                    pl_log("debug-remote: UAC active=%u committed=%u trial=%u attempts=%u result=%u trial_boot=%u\r\n", (unsigned)st.active,
+                    pl_log("debug-remote: UAC active=%u committed=%u trial=%u attempts=%u result=%u trial_boot=%u hires=0x%02x\r\n", (unsigned)st.active,
                            (unsigned)st.committed, (unsigned)st.trial, (unsigned)st.trial_attempts, (unsigned)st.last_result,
-                           (unsigned)st.trial_boot);
+                           (unsigned)st.trial_boot, (unsigned)st.hires);
                 } else if (strcmp(s_line, "REBOOT") == 0) {
                     pl_log("debug-remote: REBOOT\r\n");
                     pl_reboot_request(PL_REBOOT_TO_FLASH);
