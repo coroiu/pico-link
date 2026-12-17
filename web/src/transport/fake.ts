@@ -108,7 +108,9 @@ export interface FakeTransportOptions {
 }
 
 /** `core::app::hw_button::ButtonMap::default()`: Play/pause, Voice mode, Pair new. */
+/** The default of a board without BLE control (the custom board). With BLE control the firmware default is single 3, double 8, hold 4 (single 1 on a board without a microphone). */
 const DEFAULT_BUTTON_MAP = { single: 1, double: 3, hold: 4 };
+const DEFAULT_BUTTON_MAP_BLE = { single: 3, double: 8, hold: 4 };
 const MAX_BUTTON_ACTION = 7;
 
 interface HostPreview {
@@ -157,7 +159,7 @@ export class FakeTransport implements Transport {
     this.usbHide = options.usbHide ?? null;
     this.esp = options.esp;
     this.library = { cushionPolicy: 1, abrFloor: 1, ...(options.library ?? { ...emptyLibrarySnapshot(1), presetsReady: true }) };
-    if (options.hwButton && !this.library.buttonMap) this.library = { ...this.library, buttonMap: DEFAULT_BUTTON_MAP };
+    if (options.hwButton && !this.library.buttonMap) this.library = { ...this.library, buttonMap: options.ble ? DEFAULT_BUTTON_MAP_BLE : DEFAULT_BUTTON_MAP };
     this.nextEffectId = 1 + this.library.effects.reduce((max, e) => Math.max(max, e.id), 0);
     this.radio = new FakeRadio(
       {

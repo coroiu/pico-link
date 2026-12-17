@@ -72,7 +72,7 @@ pub struct ButtonMap {
 
 impl Default for ButtonMap {
     fn default() -> Self {
-        Self { single: ButtonAction::PlayPause, double: ButtonAction::VoiceToggle, hold: ButtonAction::PairNew }
+        Self { single: ButtonAction::VoiceToggle, double: ButtonAction::AllowPhone, hold: ButtonAction::PairNew }
     }
 }
 

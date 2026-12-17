@@ -31,6 +31,8 @@ impl Rig {
         let mut app = App::new(240, 240);
         app.tick(0);
         app.handle_event(Event::StoreLoaded { status: StoreStatus::FirstBoot });
+        // The behaviour tests use the old map (play/pause, voice, pair new); the shipped default is pinned below.
+        app.set_button_map(ButtonMap::from_wire([1, 3, 4]));
         let mut rig = Self { app, now: 0 };
         rig.hold(false, 100);
         rig
@@ -175,7 +177,7 @@ fn a_press_after_an_unsampled_gap_is_two_presses_not_a_double() {
 
 #[test]
 fn defaults_and_wire_ids() {
-    assert_eq!(ButtonMap::default().to_wire(), [1, 3, 4]);
+    assert_eq!(ButtonMap::default().to_wire(), [3, 8, 4], "Voice mode, Allow a phone, Pair new headphones");
     for id in 0..=8 {
         assert_eq!(ButtonAction::try_from_wire(id).map(ButtonAction::to_wire), Some(id));
     }
@@ -505,7 +507,7 @@ fn library_carries_the_map_as_a_tail_and_bumps_its_rev() {
     let n = app.library_snapshot(&mut buf);
     assert_eq!(u16::from_le_bytes([buf[2], buf[3]]) as usize, n, "len covers the tail");
     // No devices: only the two global settings follow the map.
-    assert_eq!(&buf[n - 5..n - 2], &[1, 3, 4]);
+    assert_eq!(&buf[n - 5..n - 2], &[3, 8, 4]);
     let rev = u16::from_le_bytes([buf[4], buf[5]]);
 
     app.handle_event(Event::ButtonMapLoaded { single: 2, double: 0, hold: 7 });
