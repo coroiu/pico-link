@@ -12,22 +12,15 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// Bead pico-link-f1rf.4: PL_UAC2_HIRES (3) is the UAC2 descriptor set with one
-// 96 kHz / 16-bit / stereo format and a 388 B endpoint. It exists only when the
-// image is built with PL_HIRES_USB (otherwise the mode init folds 3 to PL_UAC2).
-//
-// INTERIM BRIDGE (bead pico-link-f1rf.16.8, until H2 = f1rf.16.3): 3 is NOT a
-// class any more. The persisted state is (class 1/2, 96 kHz toggle); main()
-// maps (2, toggle on) to PL_UAC2_HIRES, which keeps today's one-rate 96 kHz
-// descriptors and ring, so a migrated Hi-res user (and anyone turning the toggle
-// on under Standard) gets a working 96 kHz path. (1, toggle on) enumerates as
-// plain UAC1 at 48 kHz: the toggle is stored and reported but nothing is offered
-// (pl_usb_hires_offered() says so) until H2's UAC1 two-rate descriptor. H2 deletes
-// this enumerator and takes (mode, hi).
+// Bead pico-link-f1rf.16.3 (H2): the two axes are separate. The class (UAC1 or UAC2)
+// is pl_uac_mode_t; the 96 kHz setting is a boolean next to it (pl_usb_hires_offered()).
+// With it on, BOTH classes advertise 48000 and 96000 (UAC2: clock RANGE with two
+// subranges and a 388 B endpoint; UAC1: Type I format with two discrete rates, the
+// endpoint sampling-frequency control and a 388 B endpoint) and the host picks.
+// There is no class value 3.
 typedef enum {
     PL_UAC1 = 1,
     PL_UAC2 = 2,
-    PL_UAC2_HIRES = 3,
 } pl_uac_mode_t;
 
 #ifndef PL_HIRES_USB
@@ -35,8 +28,10 @@ typedef enum {
 #endif
 
 // Call once before tusb_init(). main() passes pl_persist_usb_class_boot()'s
-// answer (bead pico-link-53wk.2); read-only afterwards.
-void pl_usb_uac_mode_init(pl_uac_mode_t mode);
+// answers (bead pico-link-53wk.2): the class and whether 96 kHz is offered this
+// boot. `hires` is ignored (false) in an image without PL_HIRES_USB. Read-only
+// afterwards.
+void pl_usb_uac_mode_init(pl_uac_mode_t mode, bool hires);
 
 // The class a VIRGIN settings store starts on (CMake PL_USB_UAC_DEFAULT:
 // UAC2 until the D8 gate passes). Existing installs are pinned to UAC2.
@@ -51,20 +46,17 @@ static inline bool pl_usb_is_uac1(void) {
     return pl_usb_uac_mode() == PL_UAC1;
 }
 
-static inline bool pl_usb_is_hires(void) {
-    return pl_usb_uac_mode() == PL_UAC2_HIRES;
-}
-
 // The class (1 = UAC1, 2 = UAC2) this boot enumerates as: what GET_INFO calls
 // usb_class_active. Never 3.
 uint8_t pl_usb_class_id(void);
 
-// True when this boot's descriptors actually offer 96 kHz to the host. The only
-// runtime source of "96 kHz this boot" (read by boot_health and GET_INFO; H1/H2
-// make codec_ldac.c read it too). Interim: UAC2 + toggle on, see the bridge note.
+// True when this boot's descriptors actually offer 96 kHz to the host (either
+// class). The only runtime source of "96 kHz this boot" (read by boot_health,
+// GET_INFO, codec_ldac.c and the rate answers in usb_audio.c).
 bool pl_usb_hires_offered(void);
-// The one sample rate the active class offers: 96000 in Hi-res, else 48000.
-// main() sets the PCM ring rate from this same decision (pl_pcm_set_rate_hz).
+// The rate a stream starts at: always 48000. With 96 kHz offered the host moves
+// it to 96000 itself (usb_audio.c latches into the ring-rate switch); main() sets
+// the boot PCM ring rate from this (pl_pcm_set_rate_hz).
 uint32_t pl_usb_uac_rate_hz(void);
 
 // Bytes of the speaker / microphone audio function (IAD through the last

@@ -604,15 +604,11 @@ int main(void) {
     const bool uac_crash_revert = pl_boot_health_begin();
     bool uac_hires = false;
     const uint8_t uac_class = pl_persist_usb_class_boot(&uac_trial_boot, uac_crash_revert, &uac_hires);
-    // Bead pico-link-f1rf.9/.4/.16.8: pick the PCM ring rate/capacity from the resolved
-    // (class, 96 kHz) pair before USB and the UI start: 96 kHz (64 KiB logical)
-    // when 96 kHz is offered, else 48 kHz (32 KiB), where the ring behaves exactly
-    // as before. INTERIM BRIDGE (until H2, f1rf.16.3): the only 96 kHz descriptor
-    // set is the one-rate UAC2 one, so (UAC2, on) maps to PL_UAC2_HIRES and
-    // (UAC1, on) stays plain 48 kHz UAC1 (stored and reported, not offered).
-    // The toggle is false without PL_HIRES_USB.
-    const pl_uac_mode_t uac_mode = uac_class == PL_UC_CLASS_UAC1 ? PL_UAC1 : (uac_hires ? PL_UAC2_HIRES : PL_UAC2);
-    pl_usb_uac_mode_init(uac_mode);
+    // Bead pico-link-f1rf.9/.4/.16.3: the PCM ring starts at 48 kHz (32 KiB logical)
+    // whatever is offered; with 96 kHz offered (either class) the host's rate SET
+    // moves it to 96 kHz through the runtime switch. The toggle is false without
+    // PL_HIRES_USB.
+    pl_usb_uac_mode_init(uac_class == PL_UC_CLASS_UAC1 ? PL_UAC1 : PL_UAC2, uac_hires);
     // bit 7 = 96 kHz offered (usb_class_logic.h pl_uc_run_byte): what the NEXT boot's
     // crash rule reads; recorded from what the descriptors really offer.
     pl_boot_health_set_class(pl_uc_run_byte(pl_usb_class_id(), pl_usb_hires_offered()));

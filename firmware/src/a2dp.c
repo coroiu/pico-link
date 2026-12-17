@@ -3217,11 +3217,12 @@ void pl_a2dp_rate_log(const char *why) {
     pl_usb_audio_rate_stats(&st);
     pl_log(
         "a2dp: ratesw %s ring=%lu codec=%lu path=%s switches=%lu same=%lu rejected=%lu drops=%lu gap_ms=%lu max_gap_ms=%lu "
-        "reprime=%u reprime_timeouts=%lu\r\n",
+        "reprime=%u reprime_timeouts=%lu rate_mismatch=%lu\r\n",
         why, (unsigned long)pl_pcm_rate_hz(), (unsigned long)pl_a2dp_codec_rate_or_default(),
         pl_a2dp_rate_path_name(pl_rate_path(pl_pcm_rate_hz(), pl_a2dp_codec_rate_or_default())), (unsigned long)st.switches,
         (unsigned long)st.same_rate, (unsigned long)st.rejected, (unsigned long)st.drops, (unsigned long)st.last_gap_ms,
-        (unsigned long)st.max_gap_ms, (unsigned)s_rate_reprime, (unsigned long)s_rate_reprime_timeouts
+        (unsigned long)st.max_gap_ms, (unsigned)s_rate_reprime, (unsigned long)s_rate_reprime_timeouts,
+        (unsigned long)st.rate_mismatch
     );
 }
 
