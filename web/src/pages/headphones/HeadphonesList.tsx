@@ -7,7 +7,7 @@ import type { RadioController } from "../../session/radio";
 import { useStore } from "../../session/store";
 import { ConnectCard } from "./ConnectCard";
 import { ForgetDialog } from "./ForgetDialog";
-import { USB_CLASS_HIRES } from "../../session/usbMode";
+import { hires96Offered } from "../../session/usbMode";
 import { HeadphoneRow } from "./HeadphoneRow";
 import { DEVICES_COPY as C, radioGates } from "./devicesCopy";
 import { useRadioRun } from "./useRadioRun";
@@ -19,7 +19,7 @@ import { useRadioRun } from "./useRadioRun";
  */
 export function HeadphonesList({ radio, library }: { radio: RadioController; library: LibraryController }) {
   const { text, headless, controllerDown, openPairing, openWizard, usbMode } = useApp();
-  const hiresOffered = useStore(usbMode.store).offered.includes(USB_CLASS_HIRES);
+  const hiresOffered = hires96Offered(useStore(usbMode.store));
   const state = useStore(radio.store);
   const lib = useStore(library.store);
   const toast = useToast();

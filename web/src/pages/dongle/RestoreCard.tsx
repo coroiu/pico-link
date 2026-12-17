@@ -19,6 +19,8 @@ interface RestoreCardProps {
   onGoEffects: () => void;
   /** The board has no screen: there is nothing to do on the dongle itself. */
   headless?: boolean;
+  /** The connected firmware has no 96 kHz audio setting. */
+  noHires?: boolean;
 }
 
 const Headless = React.createContext(false);
@@ -88,7 +90,7 @@ export function RestoreCard(props: RestoreCardProps) {
   );
 }
 
-function RestoreCardBody({ controller, libraryEffectNames, boardEmpty, editorOpen, loading, maxEffects, maxDevices, onGoEffects }: RestoreCardProps) {
+function RestoreCardBody({ controller, libraryEffectNames, boardEmpty, editorOpen, loading, maxEffects, maxDevices, onGoEffects, noHires }: RestoreCardProps) {
   const state: RestoreState = useStore(controller.flow);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const chooseRef = React.useRef<HTMLButtonElement>(null);
@@ -161,7 +163,7 @@ function RestoreCardBody({ controller, libraryEffectNames, boardEmpty, editorOpe
       break;
     case "review":
     case "upToDate":
-      body = <RestoreReview controller={controller} state={state} libraryEffectNames={libraryEffectNames} boardEmpty={boardEmpty} editorOpen={editorOpen} />;
+      body = <RestoreReview controller={controller} state={state} libraryEffectNames={libraryEffectNames} boardEmpty={boardEmpty} editorOpen={editorOpen} noHires={noHires} />;
       break;
     case "storeFull":
       body = (

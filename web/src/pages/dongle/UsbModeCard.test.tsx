@@ -5,7 +5,9 @@ import { ToastProvider } from "../../components/ui/Toast";
 import { UsbModeCard, UsbModeToaster } from "./UsbModeCard";
 import { COMMITTED_FULL, manualController, rig, stopRig } from "../../test/usbHarness";
 import type { Rig } from "../../test/usbHarness";
-import type { UsbClassInfo } from "../../proto/info";
+import type { UsbClassInfo, UsbHiresInfo } from "../../proto/info";
+import type { FakeTransportOptions } from "../../transport/fake";
+import { TRY_LATER } from "../tryLater";
 
 const rigs: Rig[] = [];
 afterEach(async () => {
@@ -13,7 +15,7 @@ afterEach(async () => {
   for (const r of rigs.splice(0)) await stopRig(r);
 });
 
-async function mount(usb: UsbClassInfo | undefined, opts: { usbModesSupported?: number } = {}) {
+async function mount(usb: UsbClassInfo | undefined, opts: FakeTransportOptions = {}) {
   const m = manualController();
   const r = await rig(m.controller, usb, opts);
   rigs.push(r);
@@ -249,51 +251,145 @@ describe("USB audio card: offered modes and late", () => {
   });
 });
 
-const HIRES_MODES = (1 << 1) | (1 << 2) | (1 << 3);
-const HIRES_HELP = "Only helps with 96 kHz music. Headphones that play LDAC at 96 kHz get 96 kHz. Other headphones get 48 kHz. Hi-res is also called UAC2 at 96 kHz.";
+const OFF: UsbHiresInfo = { supported: true, on: false, offered: false, pending: false, lastRevert: false };
+const ON: UsbHiresInfo = { ...OFF, on: true, offered: true };
+const sw = () => screen.getByRole("switch", { name: "96 kHz audio" });
 
-describe("USB audio card: Hi-res", () => {
-  it("no Hi-res option without mode bit 3", async () => {
-    await mount(COMMITTED_FULL);
+async function mountHires(hires: UsbHiresInfo | undefined, usb: UsbClassInfo = COMMITTED_FULL, extra: FakeTransportOptions = {}) {
+  const asked: boolean[] = [];
+  const out = await mount(usb, { usbHires: hires, onUsbHires: (on) => asked.push(on), ...extra });
+  return { ...out, asked };
+}
+
+describe("USB audio card: 96 kHz audio", () => {
+  it("no switch on firmware before info_ver 12, and the card keeps Standard / Compatible", async () => {
+    await mountHires(undefined);
+    expect(screen.queryByRole("switch")).toBeNull();
+    const names = within(screen.getByRole("group", { name: "USB audio" })).getAllByRole("button").map((b) => b.textContent);
+    expect(names).toEqual(["StandardFor computers", "CompatibleFor game consoles and older devices"]);
+    expect(screen.getByTestId("usb-card")).not.toHaveTextContent("Hi-res");
+  });
+
+  it("no switch when the dongle reports the byte but not the setting", async () => {
+    await mountHires({ ...OFF, supported: false });
+    expect(screen.queryByRole("switch")).toBeNull();
+  });
+
+  it("a bit for the old Hi-res class does not add an option", async () => {
+    await mountHires(OFF, COMMITTED_FULL, { usbModesSupported: (1 << 1) | (1 << 2) | (1 << 3) });
     expect(screen.queryByRole("button", { name: /^Hi-res/ })).toBeNull();
   });
 
-  it("offers Hi-res third, with its words, and its help when active", async () => {
-    await mount({ active: 3, committed: 3, trial: 0, lastResult: 0 }, { usbModesSupported: HIRES_MODES });
-    const names = within(screen.getByRole("group", { name: "USB audio" })).getAllByRole("button").map((b) => b.textContent);
-    expect(names).toEqual(["StandardFor computers", "CompatibleFor game consoles and older devices", "Hi-resFor 96 kHz music"]);
-    expect(seg("Hi-res")).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByTestId("usb-card")).toHaveTextContent(HIRES_HELP);
-    expect(screen.getByTestId("usb-card")).not.toHaveTextContent("Volume syncs");
+  it("shows the switch Off with its label and help", async () => {
+    await mountHires(OFF);
+    expect(sw()).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByTestId("usb-hires")).toHaveTextContent("96 kHz audio");
+    expect(screen.getByTestId("usb-hires")).toHaveTextContent(
+      "Offers 96 kHz to your computer, which picks 48 or 96 kHz. Only helps with 96 kHz music. Headphones that play LDAC at 96 kHz get 96 kHz. Other headphones get 48 kHz. Works with Standard and Compatible.",
+    );
   });
 
-  it("confirm for Hi-res has the 48 kHz line and names the committed mode as the way back", async () => {
-    const { r } = await mount({ active: 1, committed: 1, trial: 0, lastResult: 0 }, { usbModesSupported: HIRES_MODES });
-    fireEvent.click(seg("Hi-res"));
-    const box = screen.getByTestId("usb-confirm");
-    expect(box).toHaveTextContent("Switch USB audio to Hi-res?");
-    expect(box).toHaveTextContent("Hi-res: For 96 kHz music.");
-    expect(box).toHaveTextContent("Headphones that can't play 96 kHz get 48 kHz.");
-    expect(box).toHaveTextContent("it goes back to Compatible.");
-    expect(box).not.toHaveTextContent("Volume");
-    fireEvent.click(screen.getByTestId("usb-go"));
-    await waitFor(() => expect(r.asked).toEqual([3]));
+  it("turning on: confirm copy, then op 32 on and Restarting with the controls disabled", async () => {
+    const { asked } = await mountHires(OFF);
+    fireEvent.click(sw());
+    const d = screen.getByTestId("usb-hires-confirm");
+    expect(d).toHaveTextContent("Turn on 96 kHz audio?");
+    expect(d).toHaveTextContent("Only helps with 96 kHz music. Headphones without 96 kHz LDAC get 48 kHz.");
+    expect(d).toHaveTextContent("The dongle restarts. Audio stops for a few seconds.");
+    expect(d).toHaveTextContent("96 kHz audio stays on once this computer starts using it. After two failed tries, the dongle turns it off.");
+    expect(d).not.toHaveTextContent("new sound device");
+    expect(screen.getByTestId("usb-hires-go")).toHaveTextContent("Turn on and restart");
+    fireEvent.click(screen.getByTestId("usb-hires-go"));
+    await waitFor(() => expect(screen.getByTestId("usb-status")).toHaveTextContent("Restarting the dongle..."));
+    expect(asked).toEqual([true]);
+    expect(sw()).toBeDisabled();
+    expect(seg("Compatible")).toBeDisabled();
+    expect(sw()).toHaveAttribute("aria-checked", "true");
   });
 
-  it("the other confirms have no Hi-res line", async () => {
-    await mount({ active: 3, committed: 3, trial: 0, lastResult: 0 }, { usbModesSupported: HIRES_MODES });
-    fireEvent.click(seg("Standard"));
-    expect(screen.getByTestId("usb-confirm")).not.toHaveTextContent("96 kHz get 48 kHz");
-    expect(screen.getByTestId("usb-confirm")).toHaveTextContent("it goes back to Hi-res.");
+  it("turning off: shorter confirm, sends off", async () => {
+    const { asked } = await mountHires(ON);
+    expect(sw()).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(sw());
+    const d = screen.getByTestId("usb-hires-confirm");
+    expect(d).toHaveTextContent("Turn off 96 kHz audio?");
+    expect(d).not.toHaveTextContent("Only helps with 96 kHz music. Headphones");
+    expect(d).not.toHaveTextContent("stays on once");
+    expect(screen.getByTestId("usb-hires-go")).toHaveTextContent("Turn off and restart");
+    fireEvent.click(screen.getByTestId("usb-hires-go"));
+    await waitFor(() => expect(asked).toEqual([false]));
   });
 
-  it("revert names the class last_trial says failed, not the other one", async () => {
-    await mount({ active: 2, committed: 2, trial: 0, lastResult: 2, lastTrial: 3 }, { usbModesSupported: HIRES_MODES });
-    expect(screen.getByTestId("usb-reverted")).toHaveTextContent("Hi-res didn't work after two tries. The dongle is on Standard again (for computers).");
+  it("Cancel sends nothing", async () => {
+    const { asked, m } = await mountHires(OFF);
+    fireEvent.click(sw());
+    fireEvent.click(screen.getByTestId("usb-hires-cancel"));
+    expect(screen.queryByTestId("usb-hires-confirm")).toBeNull();
+    expect(asked).toEqual([]);
+    expect(m.controller.store.getSnapshot().phase).toBe("rest");
   });
 
-  it("revert with last_trial 0 does not guess", async () => {
-    await mount({ active: 2, committed: 2, trial: 0, lastResult: 2, lastTrial: 0 }, { usbModesSupported: HIRES_MODES });
-    expect(screen.getByTestId("usb-reverted")).toHaveTextContent("The new mode didn't work after two tries. The dongle is on Standard again (for computers).");
+  it("trial after the restart: waiting line without a class, then done toast on commit", async () => {
+    const { m } = await mountHires(OFF);
+    fireEvent.click(sw());
+    fireEvent.click(screen.getByTestId("usb-hires-go"));
+    await screen.findByText("Restarting the dongle...");
+    const trial = await rig(m.controller, { active: 2, committed: 2, trial: 2, lastResult: 0 }, { usbHires: { ...OFF, pending: true } });
+    rigs.push(trial);
+    await waitFor(() => expect(screen.getByTestId("usb-status")).toHaveTextContent("Waiting for this computer to start using the dongle again."));
+    expect(screen.getByTestId("usb-status")).not.toHaveTextContent("Standard");
+    const done = await rig(m.controller, { active: 2, committed: 2, trial: 0, lastResult: 1 }, { usbHires: ON });
+    rigs.push(done);
+    await waitFor(() => expect(screen.getByText("96 kHz audio is now on.")).toBeInTheDocument());
+    expect(screen.queryByTestId("usb-status")).toBeNull();
+    expect(sw()).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("a trial the page did not start (device, restore) shows the waiting line too", async () => {
+    await mountHires({ ...OFF, pending: true }, { active: 2, committed: 2, trial: 2, lastResult: 0 });
+    expect(screen.getByTestId("usb-status")).toHaveTextContent("Waiting for this computer to start using the dongle again.");
+  });
+
+  it("reverted (bit 4): the 96 kHz notice, not the class one; OK dismisses it", async () => {
+    await mountHires({ ...OFF, lastRevert: true }, { active: 2, committed: 2, trial: 0, lastResult: 2 });
+    expect(screen.getByTestId("usb-hires-reverted")).toHaveTextContent("96 kHz audio didn't work after two tries. It's off again.");
+    expect(screen.queryByTestId("usb-reverted")).toBeNull();
+    fireEvent.click(screen.getByTestId("usb-hires-reverted-ok"));
+    expect(screen.queryByTestId("usb-hires-reverted")).toBeNull();
+  });
+
+  it("a class revert without bit 4 still names the class", async () => {
+    await mountHires(OFF, { active: 2, committed: 2, trial: 0, lastResult: 2, lastTrial: 1 });
+    expect(screen.getByTestId("usb-reverted")).toHaveTextContent("Compatible didn't work");
+    expect(screen.queryByTestId("usb-hires-reverted")).toBeNull();
+  });
+
+  it("this page's own toggle that comes back unchanged after a restart reads as reverted", async () => {
+    const { m } = await mountHires(OFF);
+    fireEvent.click(sw());
+    fireEvent.click(screen.getByTestId("usb-hires-go"));
+    await screen.findByText("Restarting the dongle...");
+    const back = await rig(m.controller, COMMITTED_FULL, { usbHires: OFF });
+    rigs.push(back);
+    await waitFor(() => expect(screen.getByTestId("usb-hires-reverted")).toBeInTheDocument());
+    expect(m.controller.store.getSnapshot().phase).toBe("rest");
+  });
+
+  it("over Bluetooth a refusal for now says try later and leaves the switch usable", async () => {
+    const { asked } = await mountHires(OFF, COMMITTED_FULL, { kind: "ble", refuseUsbSwitchOverBle: true });
+    fireEvent.click(sw());
+    fireEvent.click(screen.getByTestId("usb-hires-go"));
+    await waitFor(() => expect(screen.getByTestId("usb-failed")).toHaveTextContent(TRY_LATER));
+    expect(asked).toEqual([]);
+    expect(sw()).toBeEnabled();
+    expect(screen.queryByTestId("usb-status")).toBeNull();
+  });
+
+  it("a v0.19.0 dongle running the Hi-res class: one line, no controls", async () => {
+    await mountHires(undefined, { active: 3, committed: 3, trial: 0, lastResult: 0 }, { usbModesSupported: (1 << 1) | (1 << 2) | (1 << 3) });
+    expect(screen.getByTestId("usb-class3")).toHaveTextContent("96 kHz audio is on. Update the dongle to change it.");
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Standard/ })).toBeNull();
+    expect(screen.getByTestId("usb-card")).not.toHaveTextContent("Hi-res");
   });
 });

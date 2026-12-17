@@ -17,7 +17,7 @@ import { RadioController } from "../session/radio";
 import { selectEnvScreen } from "./envState";
 import { expectsDisconnect } from "../session/updateController";
 import { expectsEspDisconnect } from "../session/espController";
-import type { UsbClassInfo, UsbHideInfo } from "../proto/info";
+import type { UsbClassInfo, UsbHideInfo, UsbHiresInfo } from "../proto/info";
 import { reportedEspVersion } from "../pages/dongle/espReported";
 import { boardKindFromFeatures, INFO_FEATURE_ESP_UPDATER, INFO_FEATURE_HEADLESS } from "../proto/info";
 import { ControllerCard } from "../pages/dongle/ControllerCard";
@@ -55,12 +55,19 @@ import { DonglePage } from "../pages/dongle/DonglePage";
 function demoUsbClass(kind: string | null): UsbClassInfo {
   if (kind === "compat") return { active: 1, committed: 1, trial: 0, lastResult: 0 };
   if (kind === "trial") return { active: 1, committed: 2, trial: 1, lastResult: 0 };
-  // `?hires=1&usb=hires` runs Hi-res; `usb=reverted3` is a Hi-res trial that last reverted (GET_INFO v10 last_trial = 3).
+  // `usb=hires` is a v0.19.0 dongle running the old Hi-res class (the card says so and offers no controls); `usb=reverted3` named it as last_trial.
   if (kind === "hires") return { active: 3, committed: 3, trial: 0, lastResult: 0, lastTrial: 0 };
   if (kind === "reverted3") return { active: 2, committed: 2, trial: 0, lastResult: 2, lastTrial: 3 };
   if (kind === "revertedunknown") return { active: 2, committed: 2, trial: 0, lastResult: 2, lastTrial: 0 };
   if (kind === "reverted") return { active: 2, committed: 2, trial: 0, lastResult: 2 };
   return { active: 2, committed: 2, trial: 0, lastResult: 0 };
+}
+
+/** DEMO `?hires96=on|off|revert|unsupported|none`: the 96 kHz toggle. `revert` is an Off toggle whose change last failed; `none` is firmware before info_ver 12. */
+function demoUsbHires(kind: string | null): UsbHiresInfo | undefined {
+  if (kind === "none") return undefined;
+  const on = kind === "on";
+  return { supported: kind !== "unsupported", on, offered: on, pending: false, lastRevert: kind === "revert" };
 }
 
 function demoUsbHide(kind: string | null): UsbHideInfo {
@@ -276,9 +283,11 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
           enableLibrary: !noLib,
           library: demoLibrary(radioDemo, new URLSearchParams(window.location.search).get("hires") === "1"),
           // DEMO: `?usb=compat|trial|reverted` starts the USB audio card in Compatible, a pending trial, or a reverted notice.
-          usbClass: demoUsbClass(new URLSearchParams(window.location.search).get("usb")),
-          // DEMO: `?hires=1` offers Hi-res (modes mask bit 3) and gives the saved headphones LDAC capability bytes (96 kHz on the first).
-          ...(new URLSearchParams(window.location.search).get("hires") === "1" ? { usbModesSupported: 0b1110 } : {}),
+          usbClass: demoUsbClass(new URLSearchParams(window.location.search).get("usb") ?? (new URLSearchParams(window.location.search).get("hires96") === "revert" ? "reverted" : null)),
+          // DEMO: `?hires=1` gives the saved headphones LDAC capability bytes (96 kHz on the first); the page shows their Max sample rate row while 96 kHz audio is on.
+          // DEMO: `?hires96=on|off|revert|unsupported|none` sets the 96 kHz audio switch (default Off); `revert` also sets `usb=reverted` so the notice shows.
+          ...(new URLSearchParams(window.location.search).get("hires96") !== "none" ? { usbHires: demoUsbHires(new URLSearchParams(window.location.search).get("hires96") ?? (new URLSearchParams(window.location.search).get("hires") === "1" ? "on" : null)) } : {}),
+          ...(new URLSearchParams(window.location.search).get("ble") === "1" && new URLSearchParams(window.location.search).get("refuse") === "1" ? { refuseUsbSwitchOverBle: true } : {}),
           // DEMO: `?hide=on|hidden` starts "Hide USB audio" On, or On with the card hidden; anything else shows it Off.
           usbHide: demoUsbHide(new URLSearchParams(window.location.search).get("hide")),
           ...demoPhones(new URLSearchParams(window.location.search).get("phones")),

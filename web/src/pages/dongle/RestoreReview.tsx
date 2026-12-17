@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Button } from "../../components/ui/button";
 import type { BackupController } from "../../session/backupController";
+import { USB_COPY } from "./usbModeCopy";
 import { COPY, deviceTag, formatMade, newerFirmwareNote, pairingNote, restoreButton, settingsChanged } from "./backupCopy";
 import { effectTags, totalChanges } from "./restoreFlow";
 import type { RestoreState } from "./restoreFlow";
@@ -14,6 +15,8 @@ interface RestoreReviewProps {
   /** The library has nothing to lose: the back-up-first checkbox is hidden (D2). */
   boardEmpty: boolean;
   editorOpen: boolean;
+  /** This dongle's firmware has no 96 kHz audio setting (GET_INFO below v12, or not supported). */
+  noHires?: boolean;
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
@@ -28,7 +31,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 const WARN_BOX = "field-alert field-alert--warn field-bk-msg";
 
 /** The review is the confirmation (UX spec 5.4): the button names the change count. */
-export function RestoreReview({ controller, state, libraryEffectNames, boardEmpty, editorOpen }: RestoreReviewProps) {
+export function RestoreReview({ controller, state, libraryEffectNames, boardEmpty, editorOpen, noHires }: RestoreReviewProps) {
   const headingRef = React.useRef<HTMLHeadingElement>(null);
   React.useEffect(() => headingRef.current?.focus(), []);
 
@@ -82,7 +85,14 @@ export function RestoreReview({ controller, state, libraryEffectNames, boardEmpt
         <>
           <h4 className="field-bk-h4 mt-4 mb-1">{COPY.whatChanges}</h4>
           <dl className="field-bk-list" data-testid="restore-list">
-            <Row label="Settings">{settingsChanged(plan.plan.settingsChanged)}</Row>
+            <Row label="Settings">
+              {settingsChanged(plan.plan.settingsChanged)}
+              {noHires && summary.settings.usbHires !== undefined ? (
+                <p className="field-bk-sub" data-testid="restore-no-hires">
+                  {USB_COPY.restoreNoHires}
+                </p>
+              ) : null}
+            </Row>
             <Row label="Sound profiles">
               {summary.effects.length === 0 ? (
                 <span className="field-bk-sub">{COPY.noneInBackup}</span>

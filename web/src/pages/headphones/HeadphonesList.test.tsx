@@ -165,7 +165,7 @@ describe("HeadphonesList limits", () => {
 describe("HeadphonesList Max sample rate row", () => {
   const withHires = (): Partial<AppValue> => {
     const usbMode = new UsbModeController();
-    usbMode.store.update((s) => ({ ...s, available: true, offered: [2, 1, 3] }));
+    usbMode.store.update((s) => ({ ...s, available: true, offered: [2, 1], hires: { supported: true, on: true, offered: true, pending: false, lastRevert: false } }));
     return { usbMode };
   };
   const row = () => screen.queryByTestId(`max-rate-${CANS.addr}`);
@@ -193,7 +193,7 @@ describe("HeadphonesList Max sample rate row", () => {
     expect(row()).toBeNull();
   });
 
-  it("no row when Hi-res is not offered", async () => {
+  it("no row when 96 kHz audio is not offered", async () => {
     await mount([{ ...CANS, ldacCaps: 3 }]);
     openSettings();
     expect(row()).toBeNull();
