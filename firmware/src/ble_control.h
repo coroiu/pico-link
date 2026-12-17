@@ -5,9 +5,11 @@
 // on CYW43 boards; everything here runs in BTstack's context (the async_context
 // background IRQ), never thread context, and never calls Rust.
 //
-// Security: every request is rejected unless the link is encrypted AND bonded. New
-// bonds are accepted only inside a 60 s pre-approval window (host op 28) (bead l838.4), at
-// most 4 phones; unauthorised and silent links are dropped.
+// Security: every request is rejected unless the link is encrypted AND bonded. A new
+// phone pairs from the phone and the Just Works confirm is held up to 15 s for a human
+// on the dongle (bead l838.22.3); a 60 s pre-approval window (host op 28) accepts the
+// next pairing with no press (bead l838.4). At most 4 phones; unauthorised and silent
+// links are dropped.
 #ifndef PICO_LINK_BLE_CONTROL_H
 #define PICO_LINK_BLE_CONTROL_H
 
@@ -43,12 +45,19 @@ typedef struct {
 
 typedef struct {
     bool window_open;
+    // Generation (1..255) of the phone request waiting for a human on the dongle;
+    // 0 = none pending (bead pico-link-l838.22.3).
+    uint8_t confirm_gen;
     uint8_t count;
     pl_ble_phone_t phones[PL_BLE_PHONES_MAX];
 } pl_ble_phones_t;
 
 // Open the 60 s pre-approval window (host op 28 only; no button action). Refused (logged) with every slot taken.
 void pl_ble_control_request_allow(void);
+// Answer the pending phone request shown for generation `gen`: accept lets it pair,
+// otherwise it is declined and dropped. Stale generations are ignored. Applied
+// within ~250 ms.
+void pl_ble_control_request_confirm(uint8_t gen, bool accept);
 // Forget a phone by slot; 0xFF = every phone. Disconnects it if connected.
 void pl_ble_control_request_forget(uint8_t slot);
 // Copy the latest snapshot; returns its generation (changes whenever the snapshot

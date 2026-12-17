@@ -509,6 +509,7 @@ static void push_phones_if_changed(struct PlUi *ui) {
     s_gen = gen;
     struct PlEvent event = {.version = PL_EVENT_ABI_VERSION, .tag = PL_EVENT_TAG_PHONES_CHANGED};
     event.payload.phones.window_open = ph.window_open ? 1 : 0;
+    event.payload.phones.confirm_gen = ph.confirm_gen;
     event.payload.phones.count = ph.count;
     for (uint8_t i = 0; i < ph.count && i < 4; i++) {
         event.payload.phones.phones[i].slot = ph.phones[i].slot;

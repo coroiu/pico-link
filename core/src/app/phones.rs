@@ -8,6 +8,8 @@
 //! Until C pushes the first event the state is `None` and the build is taken to
 //! have no BLE control: no tail, no allow action, ops 28 and 29 refused.
 
+use super::events::Command;
+
 /// Most phones that can be bonded (`PL_BLE_PHONE_MAX` in C).
 pub const MAX_PHONES: usize = 4;
 
@@ -40,6 +42,9 @@ pub struct PhoneEntry {
 pub struct PhonesState {
     /// The allow window is open now.
     pub window_open: bool,
+    /// Generation (1..=255) of the phone request waiting for a human on the
+    /// dongle, `0` = none (bead `pico-link-l838.22.3`). One at a time.
+    pub confirm_gen: u8,
     pub phones: alloc::vec::Vec<PhoneEntry>,
 }
 
@@ -53,7 +58,14 @@ impl PhonesState {
                 phones.push(*e);
             }
         }
-        Self { window_open, phones }
+        Self { window_open, confirm_gen: 0, phones }
+    }
+
+    /// The pending request generation C reported (`0` = none).
+    #[must_use]
+    pub fn with_confirm_gen(mut self, confirm_gen: u8) -> Self {
+        self.confirm_gen = confirm_gen;
+        self
     }
 
     #[must_use]
@@ -68,11 +80,11 @@ impl PhonesState {
 }
 
 /// Appends the phones tail (after the settings tail) and counts it in `len`:
-/// `window_state` (`u8`, bit0 window open), `count` (`u8`), then `count` records
+/// `window_state` (`u8`, bit0 window open, bit1 a phone request is pending), `count` (`u8`), then `count` records
 /// of `slot, flags, id_tail[2]`.
 #[allow(clippy::cast_possible_truncation)] // <= LIBRARY_SNAPSHOT_MAX_LEN.
 pub(crate) fn append_phones_tail(bytes: &mut alloc::vec::Vec<u8>, state: &PhonesState) {
-    bytes.push(u8::from(state.window_open));
+    bytes.push(u8::from(state.window_open) | (u8::from(state.confirm_gen != 0) << 1));
     bytes.push(state.phones.len().min(MAX_PHONES) as u8);
     for p in state.phones.iter().take(MAX_PHONES) {
         bytes.extend_from_slice(&[p.slot, p.flags & PHONE_FLAG_CONNECTED, p.id_tail[0], p.id_tail[1]]);
@@ -84,10 +96,37 @@ pub(crate) fn append_phones_tail(bytes: &mut alloc::vec::Vec<u8>, state: &Phones
 impl super::App {
     /// Folds C's [`super::Event::PhonesChanged`].
     pub fn set_phones(&mut self, state: PhonesState) {
+        let old_gen = self.model.borrow().phones.as_ref().map_or(0, |p| p.confirm_gen);
+        if old_gen != state.confirm_gen {
+            self.on_phone_request_change(old_gen, state.confirm_gen);
+        }
         if self.model.borrow().phones.as_ref() != Some(&state) {
             self.model.borrow_mut().phones = Some(state);
             self.mark_model_changed();
         }
+    }
+
+    /// The generation of the phone request waiting for a human on the dongle, if any.
+    /// A screen board's modal (S3) is owned by this generation: it opens when it
+    /// appears and closes when it clears.
+    #[must_use]
+    pub fn phone_confirm_pending(&self) -> Option<u8> {
+        self.model.borrow().phones.as_ref().map(|p| p.confirm_gen).filter(|&g| g != 0)
+    }
+
+    /// Answers the pending phone request: accept lets it pair, otherwise it is
+    /// declined and the phone dropped. At most one answer per request. Returns
+    /// whether a command was queued (false: nothing pending, or already answered).
+    pub fn answer_phone_request(&mut self, accept: bool) -> bool {
+        let Some(gen) = self.phone_confirm_pending() else {
+            return false;
+        };
+        if self.button.ask.answered {
+            return false;
+        }
+        self.button.ask.answered = true;
+        self.commands.borrow_mut().push_back(Command::PhoneConfirm { gen, accept });
+        true
     }
 
     /// Whether "Allow a phone" can be asked for now: BLE control is built, and a
@@ -150,7 +189,7 @@ mod tests {
 
     fn report(app: &mut App, window_open: bool, slots: &[u8]) {
         let phones = slots.iter().map(|&s| entry(s, 0, s, 0xA0)).collect();
-        app.handle_event(Event::PhonesChanged { window_open, phones });
+        app.handle_event(Event::PhonesChanged { window_open, confirm_gen: 0, phones });
     }
 
     #[test]
