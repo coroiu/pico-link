@@ -84,6 +84,17 @@ pub(crate) static USB_HIDE: HelpText = HelpText {
     ],
 };
 
+// Bead `pico-link-l838.22.5` (UX spec sec 2): what the row switches and the one worry before
+// switching it Off (do I lose my phones).
+pub(crate) static PHONE_CONTROL: HelpText = HelpText {
+    title: "Phone control",
+    blocks: &[
+        HelpBlock::text("Lets a phone control Pico Link over Bluetooth with the web companion."),
+        HelpBlock::text("To add a phone, start pairing on it. Choose Allow here when asked."),
+        HelpBlock::text("Paired phones stay paired while it is off."),
+    ],
+};
+
 pub(crate) static BUFFER: HelpText = HelpText {
     title: "Buffer",
     blocks: &[
@@ -238,6 +249,7 @@ pub(crate) static ALL: &[&HelpText] = &[
     &USB_AUDIO,
     &MAX_SAMPLE_RATE,
     &USB_HIDE,
+    &PHONE_CONTROL,
     &BUFFER,
     &LDAC_MIN,
     &SHOW_ALERTS,

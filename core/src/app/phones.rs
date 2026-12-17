@@ -9,6 +9,8 @@
 //! have no BLE control: no tail, no allow action, ops 28 and 29 refused.
 
 use super::events::Command;
+use super::ScreenId;
+use crate::platform::Instant;
 
 /// Most phones that can be bonded (`PL_BLE_PHONE_MAX` in C).
 pub const MAX_PHONES: usize = 4;
@@ -99,6 +101,7 @@ impl super::App {
         let old_gen = self.model.borrow().phones.as_ref().map_or(0, |p| p.confirm_gen);
         if old_gen != state.confirm_gen {
             self.on_phone_request_change(old_gen, state.confirm_gen);
+            self.sync_phone_ask(state.confirm_gen);
         }
         if self.model.borrow().phones.as_ref() != Some(&state) {
             self.model.borrow_mut().phones = Some(state);
@@ -127,6 +130,64 @@ impl super::App {
         self.button.ask.answered = true;
         self.commands.borrow_mut().push_back(Command::PhoneConfirm { gen, accept });
         true
+    }
+
+    /// Keeps the Allow/Ignore modal in step with the pending generation (bead
+    /// `pico-link-l838.22.5`): a request that ended, or was replaced, pops its modal
+    /// silently from over whatever the stack grew since; a new one is pushed. The pushed
+    /// screen is not the Home root, so the idle policy wakes the panel for it.
+    fn sync_phone_ask(&mut self, new_gen: u8) {
+        use super::screens::phone_ask;
+        let now = Instant::from_micros(self.now_us);
+        let open = (0..self.navigator.depth()).find(|&i| matches!(self.navigator.id_at(i), Some(ScreenId::PhoneAsk(_))));
+        if let Some(index) = open {
+            self.navigator.truncate_to(index.saturating_sub(1));
+            // The screen underneath restarts its own arm dwell: a press meant for the
+            // modal must not carry into it.
+            self.navigator.wake_top(now);
+        }
+        if new_gen != 0 {
+            self.phone_ask_answer.set(None);
+            self.navigator.push(phone_ask::build_phone_ask_screen(new_gen, now, &self.phone_ask_answer));
+        }
+    }
+
+    /// Turns the modal's answer into the command, and flashes "Phone allowed" after an
+    /// accepted one. Called after every input batch.
+    pub(super) fn drain_phone_answer(&mut self) {
+        let Some(accept) = self.phone_ask_answer.take() else {
+            return;
+        };
+        let now = Instant::from_micros(self.now_us);
+        let sent = self.answer_phone_request(accept);
+        self.navigator.wake_top(now);
+        if sent && accept {
+            self.phone_allowed_until_us = Some(self.now_us + super::screens::phone_ask::ALLOWED_HOLD.as_micros() as u64);
+            self.navigator.push(super::screens::phone_ask::build_phone_allowed_screen(now));
+        }
+    }
+
+    /// Pops the "Phone allowed" flash once due, when it is on top.
+    pub(super) fn expire_phone_allowed(&mut self) {
+        let due = self.phone_allowed_until_us.is_some_and(|t| self.now_us >= t);
+        let top = self.navigator.depth().checked_sub(1).and_then(|i| self.navigator.id_at(i));
+        if due && top == Some(ScreenId::PhoneAllowed) {
+            self.phone_allowed_until_us = None;
+            self.navigator.pop();
+            self.navigator.wake_top(Instant::from_micros(self.now_us));
+            self.dirty = true;
+        }
+    }
+
+    /// Turns "Phone control" on or off from the Settings row: the model, and the command
+    /// for C to persist and apply. Shared with [`App::request_phone_control`]'s shape.
+    pub(crate) fn toggle_phone_control_row(model: &super::ModelHandle, commands: &alloc::rc::Rc<core::cell::RefCell<alloc::collections::VecDeque<Command>>>) {
+        let on = {
+            let mut m = model.borrow_mut();
+            m.phone_control = !m.phone_control;
+            m.phone_control
+        };
+        commands.borrow_mut().push_back(Command::SetPhoneControl { on });
     }
 
     /// Whether "Allow a phone" can be asked for now: BLE control is built, and a
