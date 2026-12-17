@@ -9,6 +9,7 @@ const LIGHT: Record<LedPattern, string> = {
   slow: "Slow blink: no headphones connected.",
   fast: "Fast blink: pairing or connecting.",
   voice: "Double blink: microphone is live.",
+  phone: "Two quick flashes: a phone is asking to pair. Press the button to let it in.",
   off: "Off.",
 };
 

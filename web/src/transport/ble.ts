@@ -33,13 +33,23 @@ export const CONNECT_DEADLINE_MS = 60_000;
 const BUSY_RETRIES = 5;
 const BUSY_BACKOFF_MS = 120;
 const PAIRING_RETRY_DELAY_MS = 800;
+/**
+ * A phone-initiated pairing waits on a person at the dongle (the dongle holds the confirm for 15 s), so the subscribe is
+ * retried this often, this many times: about 30 s, twice the dongle's own limit.
+ */
+export const CONFIRM_RETRY_DELAY_MS = 1_000;
+export const CONFIRM_RETRY_COUNT = 30;
 
 /** True when the browser exposes Web Bluetooth (Chrome on Android and desktop; Bluefy on iOS). Needs a secure context. */
 export function isWebBluetoothSupported(): boolean {
   return typeof navigator !== "undefined" && navigator.bluetooth !== undefined;
 }
 
-/** The dongle is not accepting this phone: no bond, and the "Allow a phone" window is closed or the slots are full. */
+/**
+ * The dongle is not accepting this phone: no bond, the dongle is not offering a confirm and its "Let the next phone in" window is
+ * closed, or the slots are full. `closed` covers two causes the hello cannot tell apart: the dongle's cooldown after repeated
+ * unanswered requests, and firmware from before phone-initiated pairing.
+ */
 export class BleNeedsAllowError extends TransportError {
   readonly reason: "closed" | "full";
   constructor(reason: "closed" | "full") {
@@ -48,7 +58,14 @@ export class BleNeedsAllowError extends TransportError {
   }
 }
 /** The OS pairing did not complete (declined, timed out, or refused by the dongle). */
-export class BleSecurityError extends TransportError {}
+export class BleSecurityError extends TransportError {
+  /** The page had waited for a confirm on the dongle (press or Allow) when pairing failed; `headless` says which kind. */
+  readonly afterConfirm: { headless: boolean } | null;
+  constructor(message: string, afterConfirm: { headless: boolean } | null = null) {
+    super(message);
+    this.afterConfirm = afterConfirm;
+  }
+}
 /** The dongle speaks a BLE protocol version this page does not know. */
 export class BleIncompatibleError extends TransportError {
   readonly proto: number;
@@ -99,6 +116,7 @@ export class BleTransport implements Transport {
   private helloAt = 0;
   private clearReads = 0;
   private readonly slowedStore = createStore(false);
+  private readonly confirmingStore = createStore<{ headless: boolean } | null>(null);
   private tag = 0;
   private disconnectCbs: Array<() => void> = [];
   private readonly assembler = new ResponseAssembler();
@@ -138,6 +156,14 @@ export class BleTransport implements Transport {
     return this.slowedStore;
   }
 
+  /**
+   * Set while the page waits for a person at the dongle to let this phone in (the dongle offered a confirm and the OS
+   * pairing is pending), null otherwise. `headless` picks the words: press the button, or choose Allow on the screen.
+   */
+  get confirming(): Store<{ headless: boolean } | null> {
+    return this.confirmingStore;
+  }
+
   /** About one poll a second; a long connection interval stretches it (four intervals), it never shrinks below 1 s. */
   get minPollIntervalMs(): number {
     return Math.max(MIN_POLL_MS, Math.ceil((this.hello?.intervalMs ?? 0) * POLL_INTERVALS_PER_POLL));
@@ -159,12 +185,13 @@ export class BleTransport implements Transport {
 
       // `hello` is the only unauthenticated attribute: it says whether pairing is possible before the OS prompt.
       const first = await this.readHello();
-      if (!first.bonded && !first.windowOpen && !this.opts.knownBonded) {
+      if (!first.bonded && !first.windowOpen && !first.confirmOk && !this.opts.knownBonded) {
         throw new BleNeedsAllowError(first.slotsFull ? "full" : "closed");
       }
 
-      // The first access to an encrypted attribute makes the OS pair; it fails once while the prompt is up.
-      await this.subscribeWithRetry();
+      // The first access to an encrypted attribute makes the OS pair; it fails while the prompt is up. A new phone on
+      // firmware with a confirm waits for a person at the dongle, so it keeps trying for about 30 s.
+      await this.subscribeWithRetry(!first.bonded && !first.windowOpen && first.confirmOk ? { headless: first.headless } : null);
       // The MTU, interval and bond state are only final after encryption.
       await this.readHello();
     } catch (err) {
@@ -197,6 +224,7 @@ export class BleTransport implements Transport {
     this.hello = null;
     this.clearReads = 0;
     if (this.slowedStore.getSnapshot()) this.slowedStore.set(false);
+    if (this.confirmingStore.getSnapshot()) this.confirmingStore.set(null);
     if (device) device.removeEventListener("gattserverdisconnected", this.onGattDisconnected);
     try {
       await rpcOut?.stopNotifications();
@@ -251,19 +279,46 @@ export class BleTransport implements Transport {
     return hello;
   }
 
-  private async subscribeWithRetry(): Promise<void> {
+  /**
+   * Starts the notifications, which is what makes the OS pair. `confirm` non-null: the dongle is holding a confirm, so retry
+   * every second for about 30 s and show the "confirm on the dongle" prompt from the first failure on (a bond that works
+   * at once never shows it). Null: the old window logic, one retry.
+   */
+  private async subscribeWithRetry(confirm: { headless: boolean } | null): Promise<void> {
     const out = this.rpcOut;
     if (!out) throw new TransportError("BleTransport: not open");
     out.addEventListener("characteristicvaluechanged", this.onValue);
     try {
       await out.startNotifications();
-    } catch {
-      await this.opts.sleep(PAIRING_RETRY_DELAY_MS);
-      try {
-        await out.startNotifications();
-      } catch (err) {
-        throw new BleSecurityError(`pairing did not complete: ${String(err)}`);
+      return;
+    } catch (err) {
+      if (!confirm) {
+        await this.opts.sleep(PAIRING_RETRY_DELAY_MS);
+        try {
+          await out.startNotifications();
+          return;
+        } catch (retryErr) {
+          throw new BleSecurityError(`pairing did not complete: ${String(retryErr)}`);
+        }
       }
+      let last: unknown = err;
+      this.confirmingStore.set(confirm);
+      try {
+        for (let i = 0; i < CONFIRM_RETRY_COUNT; i++) {
+          await this.opts.sleep(CONFIRM_RETRY_DELAY_MS);
+          // The dongle dropped the link (declined, or timed out): nothing left to wait for.
+          if (!this.server?.connected) break;
+          try {
+            await out.startNotifications();
+            return;
+          } catch (e) {
+            last = e;
+          }
+        }
+      } finally {
+        this.confirmingStore.set(null);
+      }
+      throw new BleSecurityError(`pairing was not confirmed on the dongle: ${String(last)}`, confirm);
     }
   }
 

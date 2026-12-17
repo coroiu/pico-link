@@ -9,10 +9,11 @@ const PATTERNS: { pattern: LedPattern; text: string }[] = [
   { pattern: "slow", text: D.lightSlow },
   { pattern: "fast", text: D.lightFast },
   { pattern: "voice", text: D.lightVoice },
+  { pattern: "phone", text: D.lightPhone },
 ];
 
 /** The legend for the board's one light. */
-export function LightCard({ hasVoice }: { hasVoice: boolean }) {
+export function LightCard({ hasVoice, hasPhone = false }: { hasVoice: boolean; /** The board has BLE phone control: the button answers a phone that asks to pair. */ hasPhone?: boolean }) {
   return (
     <section className="field field-card field-sc" data-testid="light-card" aria-labelledby="light-card-title">
       <h3 id="light-card-title" className="field-card-title mb-2">
@@ -20,7 +21,8 @@ export function LightCard({ hasVoice }: { hasVoice: boolean }) {
       </h3>
       <p className="field-text">{D.lightIntro}</p>
       <ul className="field-text mt-2 flex flex-col gap-2">
-        {PATTERNS.filter((p) => hasVoice || p.pattern !== "voice").map(({ pattern, text }) => (
+        {PATTERNS.filter((p) => hasVoice || p.pattern !== "voice")
+          .filter((p) => hasPhone || p.pattern !== "phone").map(({ pattern, text }) => (
           <li key={pattern} className="flex items-center gap-3">
             <Led pattern={pattern} />
             {text}

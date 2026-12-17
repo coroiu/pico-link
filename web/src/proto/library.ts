@@ -35,6 +35,10 @@ const OFF_BRIGHTNESS = 13;
 /** After the last device record, counted in `len`: `[single, double, hold]`. */
 const BUTTON_MAP_LEN = 3;
 
+/** After the settings tail (BLE-control builds): `window_state` (bit0 window open, bit1 a request waits at the dongle), `count`, then `count` records. */
+const PHONES_TAIL_HEADER_LEN = 2;
+const PHONE_RECORD_LEN = 4;
+
 /** After the button map: `cushion, abrFloor`, then one LDAC quality byte per device record. */
 const SETTINGS_TAIL_HEADER_LEN = 2;
 
@@ -320,6 +324,24 @@ export interface LibraryDevice {
   ldacCaps?: number;
 }
 
+/** One bonded phone from the library's phones tail (BLE-control builds only). */
+export interface LibraryPhone {
+  /** The bond's slot; stable until forgotten. What `PHONE_FORGET` takes. */
+  slot: number;
+  connected: boolean;
+  /** The last two bytes of the phone's address, as `"AB:CD"`: enough to tell phones apart, not a tracking handle. */
+  idTail: string;
+}
+
+/** The phones tail: the pre-approval window, a request waiting at the dongle, and the bonded phones. */
+export interface LibraryPhones {
+  /** The "Let the next phone in" window is open. */
+  windowOpen: boolean;
+  /** A phone is asking to pair and waits for a person at the dongle. */
+  pending: boolean;
+  phones: LibraryPhone[];
+}
+
 /** The hardware button's action id per gesture (`core::app::hw_button::ButtonAction`). */
 export interface ButtonMap {
   single: number;
@@ -342,6 +364,8 @@ export interface LibrarySnapshot {
   cushionPolicy?: number;
   /** Settings "LDAC min" (`ops.ts`'s `ABR_FLOOR_OPTIONS`); absent on older firmware. */
   abrFloor?: number;
+  /** The phones tail; absent when BLE control is not built. */
+  phones?: LibraryPhones;
 }
 
 function formatAddr(bytes: Uint8Array): string {
@@ -416,7 +440,23 @@ export function decodeLibrarySnapshot(bytes: ArrayBuffer | Uint8Array): LibraryS
   // One capability byte per device follows the quality bytes (library_max_len 1043 / 1061 over BLE).
   if (hasSettings && view.getUint16(OFF_LEN, true) >= tailEnd + deviceCount && u8.byteLength >= tailEnd + deviceCount) devices.forEach((d, i) => (d.ldacCaps = u8[tailEnd + i]));
   const settings = hasSettings ? { cushionPolicy: u8[tailOff], abrFloor: u8[tailOff + 1] } : {};
-  return { ...settings, libraryRev, presetsReady: (flags & FLAG_PRESETS_READY) !== 0, maxEffects, maxDevices, effects, devices, ...(brightness ? { brightness } : {}), ...(buttonMap ? { buttonMap } : {}) };
+  // The phones tail follows the capability bytes (`window_state`, `count`, then `slot, flags, id_tail[2]` per phone).
+  const phonesOff = tailEnd + deviceCount;
+  const declaredLen = view.getUint16(OFF_LEN, true);
+  const phonesCount = hasSettings && declaredLen >= phonesOff + PHONES_TAIL_HEADER_LEN && u8.byteLength >= phonesOff + PHONES_TAIL_HEADER_LEN ? u8[phonesOff + 1] : -1;
+  const phonesEnd = phonesOff + PHONES_TAIL_HEADER_LEN + phonesCount * PHONE_RECORD_LEN;
+  const phones: LibraryPhones | undefined =
+    phonesCount >= 0 && declaredLen >= phonesEnd && u8.byteLength >= phonesEnd
+      ? {
+          windowOpen: (u8[phonesOff] & 1) !== 0,
+          pending: (u8[phonesOff] & 2) !== 0,
+          phones: Array.from({ length: phonesCount }, (_, i) => {
+            const at = phonesOff + PHONES_TAIL_HEADER_LEN + i * PHONE_RECORD_LEN;
+            return { slot: u8[at], connected: (u8[at + 1] & 1) !== 0, idTail: [u8[at + 2], u8[at + 3]].map((b) => b.toString(16).toUpperCase().padStart(2, "0")).join(":") };
+          }),
+        }
+      : undefined;
+  return { ...settings, ...(phones ? { phones } : {}), libraryRev, presetsReady: (flags & FLAG_PRESETS_READY) !== 0, maxEffects, maxDevices, effects, devices, ...(brightness ? { brightness } : {}), ...(buttonMap ? { buttonMap } : {}) };
 }
 
 function readFixedDeviceName(u8: Uint8Array, lenOff: number, bytesOff: number): string {
@@ -430,7 +470,11 @@ export function encodeLibrarySnapshotForTest(input: LibrarySnapshot): Uint8Array
   const hasSettings = input.cushionPolicy !== undefined || input.abrFloor !== undefined;
   const hasCaps = hasSettings && input.devices.some((d) => d.ldacCaps !== undefined);
   const buttonMap = input.buttonMap ?? (hasSettings ? { single: 0, double: 0, hold: 0 } : undefined);
-  const len = HEADER_LEN + input.effects.length * EFFECT_RECORD_LEN + input.devices.length * DEVICE_RECORD_LEN + (buttonMap ? BUTTON_MAP_LEN : 0) + (hasSettings ? SETTINGS_TAIL_HEADER_LEN + input.devices.length + (hasCaps ? input.devices.length : 0) : 0);
+  // The phones tail follows the capability bytes, so it forces them (zeros when the devices carry none).
+  const hasPhones = hasSettings && input.phones !== undefined;
+  const withCaps = hasCaps || hasPhones;
+  const phonesLen = hasPhones ? PHONES_TAIL_HEADER_LEN + input.phones!.phones.length * PHONE_RECORD_LEN : 0;
+  const len = HEADER_LEN + input.effects.length * EFFECT_RECORD_LEN + input.devices.length * DEVICE_RECORD_LEN + (buttonMap ? BUTTON_MAP_LEN : 0) + (hasSettings ? SETTINGS_TAIL_HEADER_LEN + input.devices.length + (withCaps ? input.devices.length : 0) : 0) + phonesLen;
   const u8 = new Uint8Array(len);
   const view = new DataView(u8.buffer);
 
@@ -465,7 +509,14 @@ export function encodeLibrarySnapshotForTest(input: LibrarySnapshot): Uint8Array
   }
 
   if (buttonMap) u8.set([buttonMap.single, buttonMap.double, buttonMap.hold], off);
-  if (hasSettings) u8.set([input.cushionPolicy ?? 1, input.abrFloor ?? 1, ...input.devices.map((d) => d.ldacQuality ?? 0), ...(hasCaps ? input.devices.map((d) => d.ldacCaps ?? 0) : [])], off + BUTTON_MAP_LEN);
+  if (hasSettings) u8.set([input.cushionPolicy ?? 1, input.abrFloor ?? 1, ...input.devices.map((d) => d.ldacQuality ?? 0), ...(withCaps ? input.devices.map((d) => d.ldacCaps ?? 0) : [])], off + BUTTON_MAP_LEN);
+  if (hasPhones) {
+    const p = input.phones!;
+    const at = len - phonesLen;
+    u8[at] = (p.windowOpen ? 1 : 0) | (p.pending ? 2 : 0);
+    u8[at + 1] = p.phones.length;
+    p.phones.forEach((ph, i) => u8.set([ph.slot, ph.connected ? 1 : 0, ...ph.idTail.split(":").map((h) => parseInt(h, 16))], at + PHONES_TAIL_HEADER_LEN + i * PHONE_RECORD_LEN));
+  }
 
   return u8;
 }

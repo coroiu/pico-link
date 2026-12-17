@@ -9,13 +9,16 @@ import "./shell.css";
 /** Which connect is under way and how far it got. Null or absent when nothing is. */
 export interface ConnectProgress {
   via: "usb" | "ble";
-  step: "choosing" | "connecting" | "reconnecting";
+  step: "choosing" | "connecting" | "reconnecting" | "confirming";
+  /** With `confirming`: the dongle has no screen, so the confirm is a press of its button. */
+  headless?: boolean;
 }
 
 /** One short line per step. */
 export function connectProgressNote(p: ConnectProgress): string {
   if (p.step === "choosing") return "Pick Pico Link in your browser's list.";
   if (p.step === "reconnecting") return "Reconnecting to the dongle.";
+  if (p.step === "confirming") return p.headless ? "Tap Pair on your phone, then press the button on the dongle within 15 seconds." : "Tap Pair on your phone, then choose Allow on the dongle's screen within 15 seconds.";
   return p.via === "ble" ? "Connecting. Accept the pairing request if one appears. This is slower while music plays." : "Connecting to the dongle.";
 }
 
@@ -42,8 +45,12 @@ export function bleIssueNote(issue: BleIssue): string {
     case "needsAllow":
       return issue.reason === "full"
         ? "This dongle already has all its phone places in use. Remove a phone over USB or from a phone that is already paired."
-        : // NEEDS A CHECK against l838.4: "press the button twice" must match the real gesture.
-          "This dongle is not letting new phones in. Press the button twice on the dongle, then try again.";
+        : // The hello cannot tell the dongle's cooldown from firmware that predates pairing from a phone, so one note names both.
+          "The dongle isn't taking new phones right now. Wait at least a minute, then try again. If that doesn't help, its firmware may be too old to pair from a phone. Update it over USB.";
+    case "declined":
+      return issue.headless ? "The dongle didn't let this phone in. Try again, and press the dongle's button within 15 seconds." : "The dongle didn't let this phone in. Try again, and choose Allow within 15 seconds.";
+    case "phoneControlOff":
+      return "Phone control is off. This phone has disconnected.";
     case "security":
       return "Pairing with the dongle did not finish. Try again and accept the pairing request if one appears.";
     case "incompatible":
@@ -119,10 +126,14 @@ export function Gate({ screen, onConnect, onInstall, version, onConnectBle, bleI
             Plug the dongle into this computer, press Connect, and pick <b>Pico Link</b> in the list your browser shows.
           </p>
         ) : (
-          // NEEDS A CHECK against l838.4: "press its button twice" must match the real gesture.
-          <p className="pl-lead" data-testid="connect-ble-lead">
-            Press Connect over Bluetooth and pick <b>Pico Link</b> in the list. The first time, your phone asks to pair. If the dongle is not in the list, press its button twice first.
-          </p>
+          <>
+            <p className="pl-lead" data-testid="connect-ble-lead">
+              Tap <b>Connect over Bluetooth</b> and pick <b>Pico Link</b> in the list. The first time, your phone asks to pair. Tap Pair, then confirm on the dongle.
+            </p>
+            <p className="field-hint mt-2" data-testid="connect-ble-not-in-list">
+              Not in the list? Phone control may be off. Turn it on from a computer over USB, or in Settings if the dongle has a screen.
+            </p>
+          </>
         )}
         {screen.note ? (
           <p className="field-note mt-3.5" data-testid="connect-note">

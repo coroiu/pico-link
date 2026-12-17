@@ -24,6 +24,8 @@ export interface FakeGattOptions {
   startNotificationsFailures?: number;
   /** Notify fragments with this payload size at most (default: the `hello` max_frag). */
   replyFrag?: number;
+  /** The dongle drops the link on the Nth failed `startNotifications` (it declined, or its confirm timed out). */
+  dropOnFailure?: number;
   /** `startNotifications` never settles: the OS pairing prompt stays open. */
   hangStartNotifications?: boolean;
 }
@@ -111,9 +113,12 @@ export class FakeGatt extends Emitter {
     this.dispatchEvent(new Event("gattserverdisconnected"));
   }
 
+  private failed = 0;
   failStart(): boolean {
     if (this.startFailures > 0) {
       this.startFailures -= 1;
+      this.failed += 1;
+      if (this.failed === this.opts.dropOnFailure) queueMicrotask(() => this.drop());
       return true;
     }
     return false;

@@ -3,6 +3,7 @@ import { Session } from "../session/session";
 import type { SessionState } from "../session/session";
 import { createStore, useStore } from "../session/store";
 import { FakeTransport } from "../transport/fake";
+import type { FakeTransportOptions } from "../transport/fake";
 import { isWebUsbSupported } from "../transport/webusb";
 import { useLinkSlowed } from "./BleSlowBanner";
 import { isWebBluetoothSupported } from "../transport/ble";
@@ -32,6 +33,8 @@ import type { FakeControllers } from "../dev/fakeControllers";
 import { BackupController, createFlowStore } from "../session/backupController";
 import type { ScenarioSetup } from "../dev/backupScenarios";
 import { ToastProvider } from "../components/ui/Toast";
+import { useToast } from "../components/ui/toastContext";
+import { PHONES_COPY } from "../pages/dongle/phonesCopy";
 import { demoLibrary, DEMO_RADIO_SCRIPT, DEMO_SCAN, fakeUi, fakeVoice, goldenLibrary, goldenSnapshot } from "./demo";
 import { AppContext, type AppValue } from "./appContext";
 import { isPageId, type PageId, type Route } from "./routes";
@@ -62,6 +65,36 @@ function demoUsbClass(kind: string | null): UsbClassInfo {
 
 function demoUsbHide(kind: string | null): UsbHideInfo {
   return { enabled: kind === "on" || kind === "hidden", hidden: kind === "hidden" };
+}
+
+/** "Phone paired." once, each time a Bluetooth connect that waited for the dongle succeeds. */
+function PhonePairedToaster({ count }: { count: number }) {
+  const toast = useToast();
+  const seen = React.useRef(count);
+  React.useEffect(() => {
+    if (count > seen.current) toast(PHONES_COPY.paired);
+    seen.current = count;
+  }, [count, toast]);
+  return null;
+}
+
+/**
+ * DEMO: `?phones=2` shows the Phones card with two bonded phones; add `,off` (Phone control Off), `,pending` (a phone is asking to pair),
+ * `,window` (the "Let the next phone in" window is open), `,full` (four phones). Absent: firmware without BLE control (no card).
+ */
+function demoPhones(raw: string | null): Pick<FakeTransportOptions, "phoneControl" | "phones"> {
+  if (raw === null) return {};
+  const parts = raw.split(",");
+  const count = parts.includes("full") ? 4 : Number.parseInt(parts[0] ?? "0", 10) || 0;
+  const pending = parts.includes("pending");
+  return {
+    phoneControl: { enabled: !parts.includes("off"), confirmPending: pending },
+    phones: {
+      windowOpen: parts.includes("window"),
+      pending,
+      phones: Array.from({ length: count }, (_, i) => ({ slot: i, connected: i === 0, idTail: `${(0xa0 + i * 17).toString(16).toUpperCase()}:${(0x3c + i * 41).toString(16).toUpperCase().padStart(2, "0")}` })),
+    },
+  };
 }
 
 const NO_SESSION: BoardContext = { connected: false, espSupported: false, board: "unknown" };
@@ -101,6 +134,8 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
   const bleManagerRef = React.useRef<BleSessionManager | null>(null);
   const [bleIssue, setBleIssue] = React.useState<BleIssue | null>(null);
   const [bleProgress, setBleProgress] = React.useState<BleProgress | null>(null);
+  const [bleConfirming, setBleConfirming] = React.useState<{ headless: boolean } | null>(null);
+  const [blePaired, setBlePaired] = React.useState(0);
   const [usbChoosing, setUsbChoosing] = React.useState(false);
   const [usbReconnecting, setUsbReconnecting] = React.useState(false);
   // The restore flow state outlives sessions (a replug can resume it); the
@@ -163,6 +198,18 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
 
   // DEV: `?fake=1&fakeEnv=busy|oldfw|unplugged` (see `dev/envScenarios.ts`) reaches the environment states no other fake does.
   const fakeEnv = React.useMemo(() => (import.meta.env.DEV && typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("fakeEnv") : null), []);
+
+  // DEV: `?fake=1&nosession=1&bleGate=confirm|confirmScreen|declined|declinedScreen|closed|full|off` shows the Bluetooth connect screen in that state.
+  React.useEffect(() => {
+    if (!import.meta.env.DEV || !useFake || !ui.noSession) return;
+    const gate = new URLSearchParams(window.location.search).get("bleGate");
+    if (gate === "confirm" || gate === "confirmScreen") {
+      setBleProgress("connecting");
+      setBleConfirming({ headless: gate === "confirm" });
+    } else if (gate === "declined" || gate === "declinedScreen") setBleIssue({ kind: "declined", headless: gate === "declined" });
+    else if (gate === "closed" || gate === "full") setBleIssue({ kind: "needsAllow", reason: gate });
+    else if (gate === "off") setBleIssue({ kind: "phoneControlOff" });
+  }, [useFake, ui.noSession]);
 
   React.useEffect(() => {
     if (useFake && fakeEnv !== null && fakeBackup === null && import.meta.env.DEV) {
@@ -232,6 +279,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
           ...(new URLSearchParams(window.location.search).get("hires") === "1" ? { usbModesSupported: 0b1110 } : {}),
           // DEMO: `?hide=on|hidden` starts "Hide USB audio" On, or On with the card hidden; anything else shows it Off.
           usbHide: demoUsbHide(new URLSearchParams(window.location.search).get("hide")),
+          ...demoPhones(new URLSearchParams(window.location.search).get("phones")),
           // DEMO: `?nomic=1` is a board without a headset mic (no Mic boost control).
           micBoost: new URLSearchParams(window.location.search).get("nomic") !== "1",
           // DEMO: `?headless=1` is a board without a screen and with one button (Pico 2 W).
@@ -279,11 +327,15 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
     bleManagerRef.current = ble;
     const unsubscribeIssue = ble.issue.subscribe(() => setBleIssue(ble.issue.getSnapshot()));
     const unsubscribeProgress = ble.progress.subscribe(() => setBleProgress(ble.progress.getSnapshot()));
+    const unsubscribeConfirming = ble.confirming.subscribe(() => setBleConfirming(ble.confirming.getSnapshot()));
+    const unsubscribePaired = ble.paired.subscribe(() => setBlePaired(ble.paired.getSnapshot()));
     void ble.start();
     return () => {
       unsubscribeChoosing();
       unsubscribeReconnecting();
       unsubscribeProgress();
+      unsubscribeConfirming();
+      unsubscribePaired();
       unsubscribeIssue();
       manager.stop();
       ble.stop();
@@ -363,12 +415,13 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
   }, []);
 
   let connectProgress: ConnectProgress | null = null;
-  if (bleProgress) connectProgress = { via: "ble", step: bleProgress };
+  if (bleProgress) connectProgress = bleProgress === "connecting" && bleConfirming ? { via: "ble", step: "confirming", headless: bleConfirming.headless } : { via: "ble", step: bleProgress };
   else if (usbChoosing) connectProgress = { via: "usb", step: "choosing" };
   else if (status.phase === "opening" || status.phase === "handshaking") connectProgress = { via: "usb", step: "connecting" };
 
   const webUsb = !ui.noUsb && (useFake || isWebUsbSupported());
-  const webBluetooth = !useFake && isWebBluetoothSupported();
+  // DEV: `?bleGate=` (with `nousb=1`) plays a phone browser, so it offers Bluetooth.
+  const webBluetooth = (!useFake && isWebBluetoothSupported()) || (import.meta.env.DEV && useFake && ui.noUsb && new URLSearchParams(window.location.search).get("bleGate") !== null);
   // Update, art, backup and the ESP update stay on the cable (BLE design section 4).
   const viaBle = session?.transport.kind === "ble";
   const bleSlowed = useLinkSlowed(session);
@@ -414,6 +467,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
   const app: AppValue | null = session
     ? {
         session,
+        notePhoneControlOff: () => bleManagerRef.current?.noteIssue({ kind: "phoneControlOff" }),
         info: status.info,
         library,
         radio,
@@ -467,6 +521,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
     <UpdateWizardContext.Provider value={wizard}>
       <ToastProvider>
         <UsbModeToaster controller={usbMode} />
+        <PhonePairedToaster count={blePaired} />
         <AppContext.Provider value={app}>
           <div className="field-page min-h-svh">
             <Shell

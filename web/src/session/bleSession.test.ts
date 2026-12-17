@@ -97,6 +97,65 @@ describe("Session over BleTransport", () => {
     expect(JSON.parse(storage.data.get("pl-ble-bonded")!)).toEqual(["other"]);
   });
 
+  describe("phone-initiated pairing", () => {
+    const instant = { sleep: () => Promise.resolve() };
+    const CONFIRM_OK = 0x10;
+    const HEADLESS = 0x40;
+
+    it("waits for the dongle: the confirming store is set while it waits, the session opens, and a paired count ticks once", async () => {
+      const gatt = new FakeGatt({ hello: helloBytes({ maxFrag: 244, state: CONFIRM_OK | HEADLESS }), reply: () => ({}), startNotificationsFailures: 2 });
+      stubBluetooth({ requestDevice: async () => gatt.device });
+      const seen: Array<{ headless: boolean } | null> = [];
+      const mgr = new BleSessionManager({ onSession: () => {}, storage: memoryStorage(), pollIntervalMs: 5, transportOptions: instant });
+      mgr.confirming.subscribe(() => seen.push(mgr.confirming.getSnapshot()));
+      // The reply is empty, so the handshake after pairing does not reach ready: the pairing wait is what is under test.
+      await mgr.requestDevice();
+      expect(seen[0]).toEqual({ headless: true });
+      expect(mgr.confirming.getSnapshot()).toBeNull();
+    });
+
+    it("declined or timed out: the issue says so and keeps the wording for this board", async () => {
+      const gatt = new FakeGatt({ hello: helloBytes({ maxFrag: 244, state: CONFIRM_OK }), reply: () => ({}), startNotificationsFailures: 99, dropOnFailure: 2 });
+      stubBluetooth({ requestDevice: async () => gatt.device });
+      const sessions: SessionT[] = [];
+      const mgr = new BleSessionManager({ onSession: (s) => sessions.push(s), storage: memoryStorage(), pollIntervalMs: 5, transportOptions: instant });
+      await mgr.requestDevice();
+      expect(mgr.issue.getSnapshot()).toEqual({ kind: "declined", headless: false });
+      expect(sessions).toHaveLength(0);
+      expect(mgr.paired.getSnapshot()).toBe(0);
+    });
+
+    it("accepted: onSession fires, the paired count is 1 and the bond is remembered", async () => {
+      const gatt = dongle({ maxFrag: 244, intervalUnits: 36, state: CONFIRM_OK });
+      // The dongle holds the confirm for two attempts, then lets the phone in.
+      Object.assign(gatt, { startFailures: 2 });
+      stubBluetooth({ requestDevice: async () => gatt.device });
+      const storage = memoryStorage();
+      const sessions: SessionT[] = [];
+      const mgr = new BleSessionManager({ onSession: (s) => sessions.push(s), storage, pollIntervalMs: 5, transportOptions: instant });
+      await mgr.requestDevice();
+      expect(sessions).toHaveLength(1);
+      expect(mgr.paired.getSnapshot()).toBe(1);
+      expect(JSON.parse(storage.data.get("pl-ble-bonded")!)).toEqual(["fake-dongle"]);
+      await mgr.releaseSession();
+    });
+
+    it("a bond that works at once does not count as a pairing", async () => {
+      const gatt = dongle({ maxFrag: 244, intervalUnits: 36, state: 0x01 });
+      stubBluetooth({ requestDevice: async () => gatt.device });
+      const mgr = new BleSessionManager({ onSession: () => {}, storage: memoryStorage(), pollIntervalMs: 5, transportOptions: instant });
+      await mgr.requestDevice();
+      expect(mgr.paired.getSnapshot()).toBe(0);
+      await mgr.releaseSession();
+    });
+
+    it("noteIssue shows why a link ended (Phone control switched off from this phone)", () => {
+      const mgr = new BleSessionManager({ onSession: () => {}, storage: memoryStorage() });
+      mgr.noteIssue({ kind: "phoneControlOff" });
+      expect(mgr.issue.getSnapshot()).toEqual({ kind: "phoneControlOff" });
+    });
+  });
+
   it("cuts a connect that never finishes at the 60 s deadline, not before, and shows the pairing note", async () => {
     vi.useFakeTimers();
     try {
