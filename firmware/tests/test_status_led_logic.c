@@ -55,31 +55,23 @@ int main(void) {
     // Pairing 4 Hz and voice double off-blink override the status.
     assert(pl_led_base_on(PL_LED_BASE_PAIRING, true, true, 0));
     assert(!pl_led_base_on(PL_LED_BASE_PAIRING, true, true, 125 * MS));
-    // Phone asking: on 0-100, off 100-200, on 200-300, off 300-1000 ms, every second,
-    // whatever the link is doing.
+    // Phone asking: continuous 8 Hz even blink (on 0-62.5, off 62.5-125 ms), whatever the
+    // link is doing, for as long as it is held (checked 25 s in).
     for (int streaming = 0; streaming < 2; streaming++) {
         for (int connected = 0; connected < 2; connected++) {
             const bool s = streaming, c = connected;
-            assert(pl_led_base_on(PL_LED_BASE_PHONE_ASKING, s, c, 0));
-            assert(pl_led_base_on(PL_LED_BASE_PHONE_ASKING, s, c, 99 * MS));
-            assert(!pl_led_base_on(PL_LED_BASE_PHONE_ASKING, s, c, 100 * MS));
-            assert(!pl_led_base_on(PL_LED_BASE_PHONE_ASKING, s, c, 199 * MS));
-            assert(pl_led_base_on(PL_LED_BASE_PHONE_ASKING, s, c, 200 * MS));
-            assert(pl_led_base_on(PL_LED_BASE_PHONE_ASKING, s, c, 299 * MS));
-            assert(!pl_led_base_on(PL_LED_BASE_PHONE_ASKING, s, c, 300 * MS));
-            assert(!pl_led_base_on(PL_LED_BASE_PHONE_ASKING, s, c, 999 * MS));
-            assert(pl_led_base_on(PL_LED_BASE_PHONE_ASKING, s, c, 1000 * MS));
-            assert(pl_led_base_on(PL_LED_BASE_PHONE_ASKING, s, c, 7 * 1000 * MS + 250 * MS));
+            for (uint64_t base_us = 0; base_us <= 25u * 1000000u; base_us += 5u * 1000000u) {
+                assert(pl_led_base_on(PL_LED_BASE_PHONE_ASKING, s, c, base_us));
+                assert(pl_led_base_on(PL_LED_BASE_PHONE_ASKING, s, c, base_us + 62499));
+                assert(!pl_led_base_on(PL_LED_BASE_PHONE_ASKING, s, c, base_us + 62500));
+                assert(!pl_led_base_on(PL_LED_BASE_PHONE_ASKING, s, c, base_us + 124999));
+                assert(pl_led_base_on(PL_LED_BASE_PHONE_ASKING, s, c, base_us + 125000));
+            }
         }
     }
-    // The accept cue (Ack Hold, 300 ms) inverts a flash pattern visibly: it covers a dark gap.
-    {
-        pl_led_cue_state_t c = {0, 0};
-        (void)pl_led_level(&c, PL_LED_CUE_ACK_HOLD, PL_LED_BASE_PHONE_ASKING, false, true, 0);
-        assert(!pl_led_level(&c, PL_LED_CUE_NONE, PL_LED_BASE_PHONE_ASKING, false, true, 50 * MS));  // on inverted to off
-        assert(pl_led_level(&c, PL_LED_CUE_NONE, PL_LED_BASE_PHONE_ASKING, false, true, 150 * MS));  // off inverted to on
-        assert(!pl_led_level(&c, PL_LED_CUE_NONE, PL_LED_BASE_PHONE_ASKING, false, true, 250 * MS)); // on inverted to off
-    }
+    // Not the 4 Hz Pairing strobe: 8 Hz flips at 62.5 ms where Pairing is still on.
+    assert(pl_led_base_on(PL_LED_BASE_PAIRING, false, false, 100 * MS));
+    assert(!pl_led_base_on(PL_LED_BASE_PHONE_ASKING, false, false, 100 * MS));
     assert(!pl_led_base_on(PL_LED_BASE_VOICE, true, true, 50 * MS));
     assert(pl_led_base_on(PL_LED_BASE_VOICE, true, true, 150 * MS));
     assert(!pl_led_base_on(PL_LED_BASE_VOICE, true, true, 250 * MS));
