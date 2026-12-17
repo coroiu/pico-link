@@ -31,7 +31,7 @@ const COMPATIBLE_MEANING: &str = concat!("For game consoles and older devices. "
 // COPY DECISIONS on `pico-link-f1rf.16`). A separate switch, not a class. Facts: with the ring at 96 kHz an
 // LDAC sink that takes 96 kHz gets it, every other sink is decimated to 48 kHz (a2dp.c rate path).
 /// The picker footer while the 96 kHz row is focused.
-const TOGGLE_NOTE: &str = "Only helps with 96 kHz music. Headphones that can't play 96 kHz get 48 kHz.";
+const TOGGLE_NOTE: &str = "Only helps with 96 kHz music. Headphones without 96 kHz LDAC get 48 kHz.";
 const TOGGLE_INFO: &str = "Offers 96 kHz to your computer in both modes. The computer picks 48 or 96 kHz. Only helps with 96 kHz music. Headphones that play LDAC at 96 kHz get 96 kHz. Other headphones get 48 kHz.";
 /// The 96 kHz row's label and the info block's heading.
 pub(crate) const TOGGLE_LABEL: &str = "96 kHz audio";
