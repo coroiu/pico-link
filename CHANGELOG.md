@@ -9,6 +9,23 @@ Format: one `## [x.y.z] - YYYY-MM-DD` section per release, then `### Added`,
 is not listed here simply shows no notes. `tools/make-firmware-manifest.py`
 embeds this file in the release manifest.
 
+## [0.20.0] - 2026-12-18
+
+### Added
+- Phone control, a new setting, on by default. Turn it off to stop Bluetooth to phones. Paired phones stay paired.
+- Turn Phone control on or off in Settings on a board with a screen, or on the web Dongle page over USB. A phone can turn it off, but only a cable or the screen turns it back on.
+- The web Dongle page has a Phones card. It lists paired phones and has Forget, Forget all phones and Let the next phone in.
+- After two failed pairing requests, the dongle stops taking new phones for a minute. The wait grows with each further failure, up to 10 minutes.
+- Phone control doesn't work on the custom board yet.
+
+### Changed
+- You now start phone pairing on the phone. Tap Pair on the phone, then press the dongle's button within 15 seconds. On a board without a screen (the Pico 2 W), that's all.
+- On the Pimoroni Pico Plus 2 W, choose Allow on the screen instead of pressing the button.
+- The press-the-button-twice phone pairing is gone.
+- New button defaults. A single press is Voice mode, a double press is Play / pause, and a hold is Pair new headphones.
+- If you changed the buttons, your settings stay.
+- On a Pico 2 W still on the default settings, a single press now starts Voice mode. It used to play or pause.
+
 ## [0.19.0] - 2026-12-17
 
 ### Added
