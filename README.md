@@ -36,15 +36,21 @@ off-the-shelf boards, see [Hardware](#hardware).*
 This list describes the boards with a screen. The Pico 2 W has none, so there you
 see and manage these things in the web companion instead.
 
-- **Driverless USB audio in.** Three USB audio modes, set on the dongle or on
-  the web Dongle page. **Standard** (USB Audio Class 2, 16-bit / 48 kHz) is for
-  computers and is the default. **Compatible** (USB Audio Class 1) is for game
-  consoles and older devices; there the volume syncs one way, from the computer
-  or console to the dongle. **Hi-res** (USB Audio Class 2, 16-bit / 96 kHz) is
-  for 96 kHz music: LDAC runs at 96 kHz on headphones that support it, and other
-  headphones get 48 kHz. Hi-res needs a strong Bluetooth link and has only been
-  tried on macOS. The dongle restarts to apply a mode, and goes back to the old
-  one if the new one doesn't work.
+- **Driverless USB audio in.** Three USB audio modes. Pick one in Settings on
+  the dongle or on the web Dongle page.
+  - **Standard** is for computers, and it's the default. USB Audio Class 2,
+    16-bit / 48 kHz.
+  - **Compatible** is for game consoles and older devices. USB Audio Class 1.
+  - **Hi-res** is for 96 kHz music. USB Audio Class 2, 16-bit / 96 kHz.
+  - In Compatible mode the volume syncs one way. Changing it on the computer or
+    console changes the dongle volume, but the dongle's own volume doesn't
+    change theirs.
+  - With Hi-res, LDAC runs at 96 kHz on headphones that support it. Other
+    headphones get 48 kHz.
+  - Hi-res needs a strong Bluetooth link. On a weak link it skips more than
+    Standard.
+  - The dongle restarts to apply a mode, and goes back to the old mode if the
+    new one doesn't work.
 - **Hide USB audio** (off by default). Removes the dongle's sound card from the
   computer 30 seconds after the last headphones disconnect, and brings it back
   when headphones connect. Works in Standard and Compatible. Only tried on
@@ -60,7 +66,8 @@ see and manage these things in the web companion instead.
 - **Headphones managed on the device.** Scan and pair, switch, forget. Pairings
   survive a power cycle and reconnect on their own.
 - **Volume and media keys.** Volume set on the device stays in step with the
-  computer and the headphones; the headphones' play/pause and skip buttons
+  computer and the headphones (one way only in Compatible mode, see above); the
+  headphones' play/pause and skip buttons
   control the computer.
 - **Per-headphone EQ.** Up to 10-band parametric EQ, crossfeed and preamp,
   processed on the dongle. Up to 8 effects, assigned to headphones, so
@@ -77,8 +84,8 @@ see and manage these things in the web companion instead.
 - **Phone control over Bluetooth.** Open the web companion in Chrome on Android
   and control the dongle without a cable. You pair the phone once, in a
   60-second window you open from the dongle. It works on the Pimoroni board and
-  the Pico 2 W, and not yet on the custom board. The page updates about
-  once every 1-2 seconds, and the level meter isn't shown.
+  the Pico 2 W, and not yet on the custom board. The page updates about every
+  1-2 seconds. It has no level meter.
 - **[Web companion](https://picolink.coroiu.com/)**: live view, EQ editor,
   backup and firmware updates from the browser.
 
@@ -347,10 +354,10 @@ settings are in [`firmware/src/board.h`](firmware/src/board.h).
 
 Two CMake options decide which USB and control features a build has:
 
-| Option | Default | Does |
-|--------|---------|------|
+| Option | Default | What it does |
+|--------|---------|--------------|
 | `PL_HIRES_USB` | ON, all boards | Offers the Hi-res USB audio mode |
-| `PL_BLE_CONTROL` | ON on boards with the CYW43 radio, OFF on the custom board | Phone control over Bluetooth; ON fails on the custom board |
+| `PL_BLE_CONTROL` | ON on boards with the CYW43 radio, OFF on the custom board | Phone control over Bluetooth. Not available on the custom board; turning it on there fails the build. |
 
 ### Desktop emulator
 
